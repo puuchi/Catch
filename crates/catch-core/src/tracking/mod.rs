@@ -275,7 +275,7 @@ impl Document {
     pub fn migrated(&self) -> Result<Self> {
         self.validate()?;
         let mut next = self.clone();
-        next.version = 2;
+        next.version = next.version.max(2);
         next.session_version = Some(1);
         for index in 0..next.activities.len() {
             next.activities[index].ensure_sessions()?;

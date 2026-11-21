@@ -57,10 +57,14 @@ pub(super) fn read(disk: &dyn Disk) -> Result<Option<Vec<u8>>> {
     Ok(bytes)
 }
 pub(super) fn decode(bytes: Option<&[u8]>) -> Result<(Vec<Receipt>, bool)> {
+    decode_document(bytes).map(|(rows, legacy, _)| (rows, legacy))
+}
+fn decode_document(bytes: Option<&[u8]>) -> Result<(Vec<Receipt>, bool, u32)> {
     let Some(bytes) = bytes else {
-        return Ok((vec![], false));
+        return Ok((vec![], false, 2));
     };
     let legacy = bytes.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[');
+    let mut version = 2;
     let rows = if legacy {
         let rows: Vec<LegacyReceipt> =
             serde_json::from_slice(bytes).map_err(|error| format!("结束请求回执无效：{error}"))?;
@@ -74,9 +78,10 @@ pub(super) fn decode(bytes: Option<&[u8]>) -> Result<(Vec<Receipt>, bool)> {
     } else {
         let document: Document =
             serde_json::from_slice(bytes).map_err(|error| format!("结束请求回执无效：{error}"))?;
-        if document.version != 2 {
+        if ![2, 3].contains(&document.version) {
             return Err("无法识别结束回执版本，原件已保留".into());
         }
+        version = document.version;
         document.receipts
     };
     let mut ids = std::collections::HashSet::new();
@@ -92,7 +97,7 @@ pub(super) fn decode(bytes: Option<&[u8]>) -> Result<(Vec<Receipt>, bool)> {
     }) {
         return Err("结束请求回执标识或参数摘要无效".into());
     }
-    Ok((rows, legacy))
+    Ok((rows, legacy, version))
 }
 fn compact(rows: &mut [Receipt]) -> bool {
     let mut count = 0;
@@ -111,14 +116,14 @@ fn compact(rows: &mut [Receipt]) -> bool {
     }
     changed
 }
-fn encode(rows: &[Receipt]) -> Result<Vec<u8>> {
+fn encode(rows: &[Receipt], version: u32) -> Result<Vec<u8>> {
     #[derive(Serialize)]
     struct BorrowedDocument<'a> {
         version: u32,
         receipts: &'a [Receipt],
     }
     serde_json::to_vec(&BorrowedDocument {
-        version: 2,
+        version,
         receipts: rows,
     })
     .map_err(|error| format!("结束回执编码失败：{error}"))
@@ -129,6 +134,7 @@ fn encode(rows: &[Receipt]) -> Result<Vec<u8>> {
 pub struct ReceiptStore {
     pub(super) disk: Arc<dyn Disk>,
     pub(super) expected: Option<Vec<u8>>,
+    version: u32,
     rows: Vec<Receipt>,
     by_id: HashMap<String, usize>,
 }
@@ -136,10 +142,10 @@ impl ReceiptStore {
     pub fn open(disk: Arc<dyn Disk>) -> Result<Self> {
         super::recover(disk.as_ref())?;
         let mut expected = read(disk.as_ref())?;
-        let (mut rows, legacy) = decode(expected.as_deref())?;
+        let (mut rows, legacy, version) = decode_document(expected.as_deref())?;
         let compacted = compact(&mut rows);
         if legacy || compacted {
-            let encoded = encode(&rows)?;
+            let encoded = encode(&rows, version)?;
             if let Some(before) = &expected {
                 disk.write_atomic(BACKUP, before)?;
             }
@@ -149,6 +155,7 @@ impl ReceiptStore {
         let mut store = Self {
             disk,
             expected: None,
+            version,
             rows: vec![],
             by_id: HashMap::new(),
         };
@@ -165,7 +172,7 @@ impl ReceiptStore {
         let mut rows = self.rows.clone();
         rows.push(receipt);
         compact(&mut rows);
-        let encoded = encode(&rows)?;
+        let encoded = encode(&rows, self.version)?;
         // Keep the commit boundary strict even for callers outside Service.
         decode(Some(&encoded))?;
         Ok((rows, encoded))
@@ -178,5 +185,59 @@ impl ReceiptStore {
             .collect();
         self.rows = rows;
         self.expected = expected;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FileDisk;
+
+    #[test]
+    fn generation_two_receipts_keep_version_through_compaction_and_repeated_commits() {
+        let directory = tempfile::tempdir().unwrap();
+        let disk = Arc::new(FileDisk::new(directory.path()).unwrap());
+        let rows: Vec<_> = (0..MAX_RESPONSES + 1)
+            .map(|index| Receipt::new(format!("request-{index}"), b"request", "response".into()))
+            .collect();
+        let original = encode(&rows, 3).unwrap();
+        disk.write_atomic(FILE, &original).unwrap();
+        let mut store = ReceiptStore::open(disk.clone()).unwrap();
+        assert!(store.lookup("request-0").unwrap().response.is_none());
+        assert_eq!(disk.read(BACKUP).unwrap().unwrap(), original);
+        assert_eq!(
+            decode_document(disk.read(FILE).unwrap().as_deref())
+                .unwrap()
+                .2,
+            3
+        );
+        for index in 0..2 {
+            let (rows, encoded) = store
+                .prepare(Receipt::new(format!("new-{index}"), b"new", "saved".into()))
+                .unwrap();
+            assert_eq!(decode_document(Some(&encoded)).unwrap().2, 3);
+            disk.write_atomic(FILE, &encoded).unwrap();
+            store.accept(rows, Some(encoded));
+        }
+        let reopened = ReceiptStore::open(disk.clone()).unwrap();
+        assert!(reopened.lookup("new-1").is_some());
+        assert_eq!(
+            decode_document(disk.read(FILE).unwrap().as_deref())
+                .unwrap()
+                .2,
+            3
+        );
+    }
+
+    #[test]
+    fn future_receipts_are_rejected_without_writing() {
+        let directory = tempfile::tempdir().unwrap();
+        let disk = Arc::new(FileDisk::new(directory.path()).unwrap());
+        let original = br#"{"version":4,"receipts":[]}"#;
+        disk.write_atomic(FILE, original).unwrap();
+        disk.write_atomic(BACKUP, b"preserved backup").unwrap();
+        assert!(ReceiptStore::open(disk.clone()).is_err());
+        assert_eq!(disk.read(FILE).unwrap().unwrap(), original);
+        assert_eq!(disk.read(BACKUP).unwrap().unwrap(), b"preserved backup");
     }
 }

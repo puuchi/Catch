@@ -18,6 +18,7 @@ pub const MAX_FILES: usize = 10_000;
 pub const MAX_BACKUPS: usize = 10;
 pub const MAX_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
 const JOURNAL: &str = "catch-restore-pending.json";
+const GUARD: &str = "catch-finish-pending.json";
 const STAGING: &str = ".catch-staging";
 const MANAGED: &[&str] = &[
     "activity-log.json",
@@ -515,7 +516,7 @@ pub fn restore_files(current: &ProfileFiles, backup: &VerifiedBackup) -> Profile
     result
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
     version: u32,
@@ -523,6 +524,38 @@ struct Journal {
     direction: String,
     before: Vec<FileEntry>,
     after: Vec<FileEntry>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpgradeGuard {
+    version: u32,
+    profile_transaction: Journal,
+}
+fn read_guard(root: &Path) -> Result<Option<UpgradeGuard>> {
+    let Some(raw) = read_optional(root, GUARD)? else {
+        return Ok(None);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        return Ok(None);
+    };
+    if value.get("profileTransaction").is_none() {
+        return Ok(None);
+    }
+    let guard: UpgradeGuard =
+        serde_json::from_value(value).map_err(|error| format!("升级屏障无法读取：{error}"))?;
+    if guard.version != 3 || guard.profile_transaction.version != 2 {
+        return Err("升级屏障版本不受支持，已停止写入".into());
+    }
+    Ok(Some(guard))
+}
+fn write_guard(disk: &FileDisk, journal: &Journal) -> Result<()> {
+    disk.write_atomic(
+        GUARD,
+        &crate::encode(&UpgradeGuard {
+            version: 3,
+            profile_transaction: journal.clone(),
+        })?,
+    )
 }
 fn read_optional(root: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let path = root.join(name);
@@ -541,9 +574,26 @@ fn commit_with(
     after: &ProfileFiles,
     step: &mut dyn FnMut() -> Result<()>,
 ) -> Result<()> {
+    let journal = stage_transaction(root, before, after, 1)?;
+    step()?;
+    let disk = FileDisk::new(root)?;
+    disk.write_atomic(JOURNAL, &crate::encode(&journal)?)?;
+    step()?;
+    recover_with(root, step)?;
+    if read_profile(root)? != *after {
+        return Err("候选损坏，已完整恢复替换前数据".into());
+    }
+    Ok(())
+}
+fn stage_transaction(
+    root: &Path,
+    before: &ProfileFiles,
+    after: &ProfileFiles,
+    version: u32,
+) -> Result<Journal> {
     validate_map(before)?;
     validate_map(after)?;
-    if root.join(JOURNAL).exists() {
+    if root.join(JOURNAL).exists() || read_guard(root)?.is_some() {
         return Err("存在未完成恢复，请先恢复".into());
     }
     let all_names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
@@ -581,34 +631,98 @@ fn commit_with(
     if read_profile(root)? != *before {
         return Err("准备替换期间数据发生变化".into());
     }
-    step()?;
-    let disk = FileDisk::new(root)?;
-    disk.write_atomic(
-        JOURNAL,
-        &crate::encode(&Journal {
-            version: 1,
-            id,
-            direction: "forward".into(),
-            before: entries(before),
-            after: entries(after),
-        })?,
-    )?;
-    step()?;
-    recover_with(root, step)?;
-    if read_profile(root)? != *after {
-        return Err("候选损坏，已完整恢复替换前数据".into());
-    }
-    Ok(())
+    Ok(Journal {
+        version,
+        id,
+        direction: "forward".into(),
+        before: entries(before),
+        after: entries(after),
+    })
 }
 pub fn recover(root: &Path) -> Result<bool> {
     recover_with(root, &mut || Ok(()))
 }
+pub fn commit_generation2(root: &Path, before: &ProfileFiles, after: &ProfileFiles) -> Result<()> {
+    commit_generation2_with(root, before, after, &mut || Ok(()))
+}
+fn commit_generation2_with(
+    root: &Path,
+    before: &ProfileFiles,
+    after: &ProfileFiles,
+    step: &mut dyn FnMut() -> Result<()>,
+) -> Result<()> {
+    for (name, field, version) in [
+        ("activity-log.json", "version", 3),
+        ("catch-growth.json", "version", 2),
+        ("catch-finish-receipts.json", "version", 3),
+        ("catch-profile-format.json", "minWriterGeneration", 2),
+    ] {
+        let value: serde_json::Value =
+            serde_json::from_slice(after.get(name).ok_or("第二代目标缺少兼容屏障")?)
+                .map_err(|e| e.to_string())?;
+        if value[field].as_u64() != Some(version) {
+            return Err("第二代目标兼容屏障版本不正确".into());
+        }
+    }
+    if after.contains_key(GUARD) {
+        return Err("第二代候选必须先恢复全部结束事务".into());
+    }
+    let journal = stage_transaction(root, before, after, 2)?;
+    // The released app reads this file before every other startup write. The
+    // guard is itself the full recovery index, so there is no unguarded gap
+    // between publishing a journal and publishing the old-reader barrier.
+    let disk = FileDisk::new(root)?;
+    write_guard(&disk, &journal)?;
+    step()?;
+    recover_generation2_with(root, step)?;
+    if read_profile(root)? != *after {
+        return Err("第二代候选损坏，已恢复完整原件".into());
+    }
+    Ok(())
+}
+pub fn recover_generation2(root: &Path) -> Result<bool> {
+    recover_generation2_with(root, &mut || Ok(()))
+}
+fn recover_generation2_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<bool> {
+    check_path(root)?;
+    let guard = read_guard(root)?;
+    let raw = read_optional(root, JOURNAL)?;
+    let mut journal: Journal = match raw {
+        Some(raw) => serde_json::from_slice(&raw).map_err(|e| format!("恢复日志无法读取：{e}"))?,
+        None => match guard.as_ref() {
+            Some(guard) => guard.profile_transaction.clone(),
+            None => return Ok(false),
+        },
+    };
+    if journal.version == 1 && guard.is_none() {
+        return recover_with(root, step);
+    }
+    if journal.version != 2
+        || !name_valid(&journal.id)
+        || !matches!(journal.direction.as_str(), "forward" | "rollback")
+    {
+        return Err("未知第二代恢复日志，已停止写入".into());
+    }
+    let guard = guard.ok_or("第二代恢复屏障缺失，已停止写入")?;
+    let mut same = guard.profile_transaction.clone();
+    if same.direction == "rollback" {
+        journal.direction = "rollback".into();
+    }
+    same.direction = journal.direction.clone();
+    if same != journal {
+        return Err("升级屏障与恢复日志不一致，已停止写入".into());
+    }
+    recover_journal(root, journal, true, step)
+}
 fn recover_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<bool> {
     check_path(root)?;
+    if read_guard(root)?.is_some() {
+        return Err("数据升级需要第二代兼容版本，已停止写入".into());
+    }
     let Some(raw) = read_optional(root, JOURNAL)? else {
         return Ok(false);
     };
-    let mut journal: Journal =
+    let journal: Journal =
         serde_json::from_slice(&raw).map_err(|e| format!("恢复日志无法读取：{e}"))?;
     if journal.version != 1
         || !name_valid(&journal.id)
@@ -616,6 +730,14 @@ fn recover_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<boo
     {
         return Err("未知或无效恢复日志，已停止写入".into());
     }
+    recover_journal(root, journal, false, step)
+}
+fn recover_journal(
+    root: &Path,
+    mut journal: Journal,
+    guarded: bool,
+    step: &mut dyn FnMut() -> Result<()>,
+) -> Result<bool> {
     let transaction = root.join(STAGING).join(&journal.id);
     let before = verify(&transaction.join("before"))?;
     if entries(&before.files) != journal.before {
@@ -648,6 +770,9 @@ fn recover_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<boo
         .cloned()
         .collect();
     for name in &names {
+        if guarded && name == GUARD {
+            continue;
+        }
         let actual = read_optional(root, name)?;
         let matches_after = match (actual.as_deref(), after_entries.get(name)) {
             (None, None) => true,
@@ -662,13 +787,24 @@ fn recover_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<boo
     }
     // Unknown additions during interruption cannot silently become part of
     // either complete state; the host must resolve them before recovery.
-    if read_profile(root)?.keys().any(|name| !names.contains(name)) {
+    if read_profile(root)?
+        .keys()
+        .any(|name| !names.contains(name) && !(guarded && name == GUARD))
+    {
         return Err("恢复期间出现新文件，已停止覆盖".into());
     }
     let disk = FileDisk::new(root)?;
     if !forward_valid && journal.direction == "forward" {
         journal.direction = "rollback".into();
+        if !guarded {
+            disk.write_atomic(JOURNAL, &crate::encode(&journal)?)?;
+        }
+    }
+    if guarded {
+        write_guard(&disk, &journal)?;
+        step()?;
         disk.write_atomic(JOURNAL, &crate::encode(&journal)?)?;
+        step()?;
     }
     let desired = if journal.direction == "rollback" {
         &before.files
@@ -676,6 +812,9 @@ fn recover_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<boo
         &after.as_ref().map_err(|e| e.clone())?.files
     };
     for name in names {
+        if guarded && name == GUARD {
+            continue;
+        }
         let actual = read_optional(root, &name)?;
         if actual.as_ref() == desired.get(&name) {
             continue;
@@ -691,17 +830,37 @@ fn recover_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<boo
             return Err("恢复写入前数据发生变化，已停止覆盖".into());
         }
         step()?;
+        if guarded {
+            let guard = read_guard(root)?.ok_or("升级屏障在写入前丢失")?;
+            if guard.profile_transaction != journal {
+                return Err("升级屏障在写入前被外部修改".into());
+            }
+        }
         match desired.get(&name) {
             Some(bytes) => disk.write_atomic(&name, bytes)?,
             None => disk.remove(&name)?,
         }
         step()?;
     }
-    if read_profile(root)? != *desired {
+    let mut actual = read_profile(root)?;
+    let mut expected = desired.clone();
+    if guarded {
+        actual.remove(GUARD);
+        expected.remove(GUARD);
+    }
+    if actual != expected {
         return Err("恢复提交后校验失败，已保留恢复日志".into());
     }
     step()?;
     disk.remove(JOURNAL)?;
+    if guarded {
+        step()?;
+        match desired.get(GUARD) {
+            Some(bytes) => disk.write_atomic(GUARD, bytes)?,
+            None => disk.remove(GUARD)?,
+        }
+        step()?;
+    }
     if forward_valid {
         // Cleanup uses only verified names and empty-directory removal. A
         // concurrent unexpected file is preserved rather than recursively deleted.
@@ -732,6 +891,357 @@ fn clean_snapshot(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn generation2_fixture() -> (tempfile::TempDir, ProfileFiles, ProfileFiles) {
+        let (directory, mut before, mut after) = fixture();
+        before.insert(
+            GUARD.into(),
+            br#"{"version":2,"synthetic":"old pending"}"#.to_vec(),
+        );
+        fs::write(directory.path().join(GUARD), &before[GUARD]).unwrap();
+        for (name, body) in [
+            ("activity-log.json", br#"{"version":3}"#.as_slice()),
+            ("catch-growth.json", br#"{"version":2}"#.as_slice()),
+            ("catch-finish-receipts.json", br#"{"version":3}"#.as_slice()),
+            (
+                "catch-profile-format.json",
+                br#"{"version":1,"minWriterGeneration":2}"#.as_slice(),
+            ),
+        ] {
+            after.insert(name.into(), body.to_vec());
+        }
+        (directory, before, after)
+    }
+    fn interrupt_generation2(
+        root: &Path,
+        before: &ProfileFiles,
+        after: &ProfileFiles,
+        boundary: usize,
+    ) {
+        let mut index = 0;
+        assert!(commit_generation2_with(root, before, after, &mut || {
+            index += 1;
+            if index == boundary {
+                Err("interrupted".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+    }
+    #[test]
+    fn generation2_every_boundary_recovers_and_generation1_refuses_active_guard() {
+        let (directory, before, after) = generation2_fixture();
+        let mut count = 0;
+        commit_generation2_with(directory.path(), &before, &after, &mut || {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read_profile(directory.path()).unwrap(), after);
+        for boundary in 1..=count {
+            let (directory, before, after) = generation2_fixture();
+            interrupt_generation2(directory.path(), &before, &after, boundary);
+            let active = read_guard(directory.path()).unwrap().is_some();
+            if active {
+                let original = read_profile(directory.path()).unwrap();
+                assert!(recover(directory.path()).is_err(), "boundary {boundary}");
+                assert_eq!(read_profile(directory.path()).unwrap(), original);
+            }
+            assert_eq!(recover_generation2(directory.path()).unwrap(), active);
+            assert_eq!(
+                read_profile(directory.path()).unwrap(),
+                after,
+                "boundary {boundary}"
+            );
+            assert!(!recover_generation2(directory.path()).unwrap());
+        }
+    }
+    #[test]
+    fn generation2_corrupt_candidate_restores_original_pending_and_resumes_rollback() {
+        let (directory, before, after) = generation2_fixture();
+        interrupt_generation2(directory.path(), &before, &after, 5);
+        let journal = read_guard(directory.path())
+            .unwrap()
+            .unwrap()
+            .profile_transaction;
+        fs::write(
+            directory
+                .path()
+                .join(STAGING)
+                .join(&journal.id)
+                .join("after/files/todos.json"),
+            b"corrupt",
+        )
+        .unwrap();
+        assert!(recover_generation2_with(directory.path(), &mut || Err(
+            "rollback interrupted".into()
+        ))
+        .is_err());
+        assert_eq!(
+            read_guard(directory.path())
+                .unwrap()
+                .unwrap()
+                .profile_transaction
+                .direction,
+            "rollback"
+        );
+        recover_generation2(directory.path()).unwrap();
+        assert_eq!(read_profile(directory.path()).unwrap(), before);
+        assert!(directory.path().join(STAGING).join(journal.id).exists());
+    }
+    #[test]
+    fn generation2_rollback_survives_every_boundary_and_corrupt_original_is_untouched() {
+        fn damaged() -> (tempfile::TempDir, ProfileFiles) {
+            let (directory, before, after) = generation2_fixture();
+            interrupt_generation2(directory.path(), &before, &after, 7);
+            let journal = read_guard(directory.path())
+                .unwrap()
+                .unwrap()
+                .profile_transaction;
+            fs::write(
+                directory
+                    .path()
+                    .join(STAGING)
+                    .join(journal.id)
+                    .join("after/files/todos.json"),
+                b"corrupt",
+            )
+            .unwrap();
+            (directory, before)
+        }
+        let (directory, before) = damaged();
+        let mut count = 0;
+        recover_generation2_with(directory.path(), &mut || {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read_profile(directory.path()).unwrap(), before);
+        for boundary in 1..=count {
+            let (directory, before) = damaged();
+            let mut index = 0;
+            assert!(recover_generation2_with(directory.path(), &mut || {
+                index += 1;
+                if index == boundary {
+                    Err("interrupted rollback".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err());
+            recover_generation2(directory.path()).unwrap();
+            assert_eq!(
+                read_profile(directory.path()).unwrap(),
+                before,
+                "rollback boundary {boundary}"
+            );
+        }
+        let (directory, _) = damaged();
+        let journal = read_guard(directory.path())
+            .unwrap()
+            .unwrap()
+            .profile_transaction;
+        fs::write(
+            directory
+                .path()
+                .join(STAGING)
+                .join(journal.id)
+                .join("before/files/todos.json"),
+            b"corrupt",
+        )
+        .unwrap();
+        let original = read_profile(directory.path()).unwrap();
+        assert!(recover_generation2(directory.path()).is_err());
+        assert_eq!(read_profile(directory.path()).unwrap(), original);
+    }
+    #[test]
+    fn generation2_external_changes_missing_guard_and_mismatched_index_stop_without_writes() {
+        for scenario in 0..4 {
+            let (directory, before, after) = generation2_fixture();
+            interrupt_generation2(directory.path(), &before, &after, 3);
+            match scenario {
+                0 => fs::write(directory.path().join("todos.json"), b"external").unwrap(),
+                1 => fs::write(directory.path().join("external.txt"), b"external").unwrap(),
+                2 => fs::remove_file(directory.path().join(GUARD)).unwrap(),
+                _ => {
+                    let mut guard = read_guard(directory.path()).unwrap().unwrap();
+                    guard.profile_transaction.id = "different".into();
+                    fs::write(
+                        directory.path().join(GUARD),
+                        serde_json::to_vec(&guard).unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+            let original = read_profile(directory.path()).unwrap();
+            assert!(
+                recover_generation2(directory.path()).is_err(),
+                "scenario {scenario}"
+            );
+            assert_eq!(read_profile(directory.path()).unwrap(), original);
+        }
+    }
+    #[test]
+    fn generation2_crash_child() {
+        let Some(path) = std::env::var_os("CATCH_GENERATION2_CRASH_ROOT") else {
+            return;
+        };
+        let boundary: usize = std::env::var("CATCH_GENERATION2_CRASH_BOUNDARY")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (_unused, before, after) = generation2_fixture();
+        let mut index = 0;
+        commit_generation2_with(Path::new(&path), &before, &after, &mut || {
+            index += 1;
+            if index == boundary {
+                std::process::exit(73);
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    #[test]
+    fn generation2_terminated_process_recovers_every_boundary() {
+        let (directory, before, after) = generation2_fixture();
+        let mut count = 0;
+        commit_generation2_with(directory.path(), &before, &after, &mut || {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+        for boundary in 1..=count {
+            let (directory, _, after) = generation2_fixture();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "backup::tests::generation2_crash_child"])
+                .env("CATCH_GENERATION2_CRASH_ROOT", directory.path())
+                .env("CATCH_GENERATION2_CRASH_BOUNDARY", boundary.to_string())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(73), "boundary {boundary}");
+            recover_generation2(directory.path()).unwrap();
+            assert_eq!(
+                read_profile(directory.path()).unwrap(),
+                after,
+                "boundary {boundary}"
+            );
+        }
+    }
+    #[test]
+    #[ignore = "requires an isolated released Windows executable via CATCH_OLD_RELEASE_EXE"]
+    fn released_v3_refuses_every_generation2_boundary_without_changing_profile() {
+        let executable =
+            std::env::var_os("CATCH_OLD_RELEASE_EXE").expect("set old executable path");
+        let directory = tempfile::tempdir().unwrap();
+        let mut before = ProfileFiles::new();
+        macro_rules! sample {
+            ($($name:literal),+ $(,)?) => { $(before.insert($name.into(), include_bytes!(concat!("../../catch-app/tests/fixtures/v3-profile/profile/", $name)).to_vec());)+ };
+        }
+        sample!(
+            "activity-log.json",
+            "archive.json",
+            "catch-finish-receipts.json",
+            "catch-growth.json",
+            "catch-preferences.json",
+            "catch-recurrences.json",
+            "catch-ui-state.json",
+            "todos.json",
+            "synthetic-extra.txt"
+        );
+        let control = tempfile::tempdir().unwrap();
+        for (name, bytes) in &before {
+            fs::write(control.path().join(name), bytes).unwrap();
+        }
+        let mut positive = std::process::Command::new(&executable)
+            .env("CATCH_DATA_DIR", control.path())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let observed = loop {
+            if positive.try_wait().unwrap().is_some() {
+                break false;
+            }
+            let changed = fs::read(control.path().join("activity-log.json")).ok();
+            if changed
+                .as_ref()
+                .is_some_and(|bytes| bytes != &before["activity-log.json"])
+            {
+                let value: serde_json::Value =
+                    serde_json::from_slice(changed.as_ref().unwrap()).unwrap();
+                if value["activities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["id"] == "matter-running" && row["status"] == "paused")
+                {
+                    break true;
+                }
+            }
+            if start.elapsed() > std::time::Duration::from_secs(15) {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        if positive.try_wait().unwrap().is_none() {
+            positive.kill().unwrap();
+        }
+        let output = positive.wait_with_output().unwrap();
+        assert!(
+            observed,
+            "gen1 positive control did not read/recover the sample: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        eprintln!("released v3 gen1 positive control read the sample and paused its running matter; owned process then control-terminated");
+        let mut after = before.clone();
+        for (name, version) in [
+            ("activity-log.json", 3),
+            ("catch-growth.json", 2),
+            ("catch-finish-receipts.json", 3),
+        ] {
+            let mut value: serde_json::Value = serde_json::from_slice(&after[name]).unwrap();
+            value["version"] = version.into();
+            after.insert(name.into(), serde_json::to_vec(&value).unwrap());
+        }
+        after.insert(
+            "catch-profile-format.json".into(),
+            br#"{"version":1,"minWriterGeneration":2}"#.to_vec(),
+        );
+        for (name, bytes) in &before {
+            fs::write(directory.path().join(name), bytes).unwrap();
+        }
+        let mut boundaries = 0;
+        commit_generation2_with(directory.path(), &before, &after, &mut || {
+            boundaries += 1;
+            let original = read_profile(directory.path()).unwrap();
+            let mut child = std::process::Command::new(&executable)
+                .env("CATCH_DATA_DIR", directory.path())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn().unwrap();
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() { break status; }
+                if start.elapsed() > std::time::Duration::from_secs(10) {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("old executable did not refuse boundary {boundaries}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            let output = child.wait_with_output().unwrap();
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(!status.success(), "boundary {boundaries}: exit 0 may indicate another Catch instance; refusal unverified");
+            assert!(diagnostic.contains("结束恢复日志无效") || diagnostic.contains("无法识别结束回执版本"), "boundary {boundaries}: missing version refusal diagnostic: {diagnostic}");
+            assert_eq!(read_profile(directory.path()).unwrap(), original, "old executable wrote boundary {boundaries}");
+            Ok(())
+        }).unwrap();
+        assert_eq!(read_profile(directory.path()).unwrap(), after);
+        eprintln!(
+            "released v3 refused {boundaries} active/final boundaries with unchanged profile bytes"
+        );
+    }
     fn files(values: &[(&str, &[u8])]) -> ProfileFiles {
         values
             .iter()

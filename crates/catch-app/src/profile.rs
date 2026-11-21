@@ -33,11 +33,50 @@ impl Disk for Candidate {
 }
 
 pub fn preflight(files: &Files) -> Result<(), String> {
+    preflight_for(files, 1)
+}
+
+/// Generation 2 remains a separate opt-in until the host installs the guarded
+/// profile transaction; the generation 1 checkpoint must keep rejecting it.
+pub fn preflight_generation2(files: &Files) -> Result<(), String> {
+    preflight_for(files, 2)?;
+    let version = |name: &str| -> Option<u64> {
+        files
+            .get(name)
+            .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+            .and_then(|value| value["version"].as_u64())
+    };
+    let marker = files
+        .get("catch-profile-format.json")
+        .map(|bytes| serde_json::from_slice::<Value>(bytes))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let generation2 = marker
+        .as_ref()
+        .is_some_and(|value| value["minWriterGeneration"].as_u64() == Some(2));
+    let advanced = version("activity-log.json") == Some(3)
+        || version("catch-growth.json") == Some(2)
+        || version("catch-finish-receipts.json") == Some(3);
+    if (generation2 || advanced)
+        && (!generation2
+            || version("activity-log.json") != Some(3)
+            || version("catch-growth.json") != Some(2)
+            || version("catch-finish-receipts.json") != Some(3))
+    {
+        return Err("第二代数据兼容屏障不完整，请先恢复完整备份".into());
+    }
+    Ok(())
+}
+
+fn preflight_for(files: &Files, generation: u64) -> Result<(), String> {
     let mut pending = 0;
     for (name, bytes) in files {
         let versions: &[u64] = match name.as_str() {
+            "activity-log.json" if generation == 2 => &[1, 2, 3],
             "activity-log.json" => &[1, 2],
+            "catch-finish-receipts.json" if generation == 2 => &[2, 3],
             "catch-finish-receipts.json" => &[2],
+            "catch-growth.json" if generation == 2 => &[1, 2],
             "catch-finish-pending.json" => &[1, 2],
             "catch-growth.json"
             | "catch-recurrences.json"
@@ -70,7 +109,11 @@ pub fn preflight(files: &Files) -> Result<(), String> {
         {
             return Err("投入数据版本不受支持，已停止写入".into());
         }
-        if name == "catch-profile-format.json" && value["minWriterGeneration"].as_u64() != Some(1) {
+        if name == "catch-profile-format.json"
+            && !value["minWriterGeneration"]
+                .as_u64()
+                .is_some_and(|value| (1..=generation).contains(&value))
+        {
             return Err("数据需要较新版本，已停止写入".into());
         }
     }
@@ -92,6 +135,59 @@ pub fn preflight(files: &Files) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn prepare_generation2(files: Files, context: Context<'_>) -> Result<Files, String> {
+    preflight_generation2(&files)?;
+    let disk = Arc::new(Candidate(Mutex::new(files)));
+    let service = Service::open(disk.clone(), context).map_err(|error| error.message)?;
+    if service.snapshot().storage_blocked {
+        return Err("候选数据恢复尚未完成，原件已保留".into());
+    }
+    Session::open(disk.clone())?;
+    let snapshot = service.snapshot();
+    let mut files = disk.0.lock().map_err(|_| "候选数据锁失败")?.clone();
+    for (name, version, fallback) in [
+        (
+            "activity-log.json",
+            3,
+            serde_json::to_value(snapshot.tracking).map_err(|e| e.to_string())?,
+        ),
+        (
+            "catch-growth.json",
+            2,
+            serde_json::to_value(snapshot.growth).map_err(|e| e.to_string())?,
+        ),
+        (
+            "catch-finish-receipts.json",
+            3,
+            serde_json::json!({"version":3,"receipts":[]}),
+        ),
+    ] {
+        let mut value: Value = files
+            .get(name)
+            .map(|bytes| serde_json::from_slice(bytes))
+            .transpose()
+            .map_err(|e| format!("{name} 无法读取：{e}"))?
+            .unwrap_or(fallback);
+        if !files.contains_key(name) || value["version"].as_u64() != Some(version) {
+            value["version"] = version.into();
+            files.insert(
+                name.into(),
+                serde_json::to_vec(&value).map_err(|e| e.to_string())?,
+            );
+        }
+    }
+    files.insert(
+        "catch-profile-format.json".into(),
+        br#"{"version":1,"minWriterGeneration":2}"#.to_vec(),
+    );
+    preflight_generation2(&files)?;
+    // Domain loading checks that every new barrier is writable without being
+    // downgraded; all writes still happen against a detached map.
+    let check = Arc::new(Candidate(Mutex::new(files.clone())));
+    Service::open(check, context).map_err(|error| error.message)?;
+    Ok(files)
 }
 
 pub fn prepare(files: Files, context: Context<'_>) -> Result<Files, String> {

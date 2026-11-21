@@ -94,7 +94,7 @@ pub fn invested(tracking: &Tracking, bounds: &DayBounds<'_>, now: i64) -> Result
 }
 impl Document {
     pub fn validate(&self) -> Result<()> {
-        if self.version != 1 {
+        if ![1, 2].contains(&self.version) {
             return Err("无法识别成长数据版本，请保留文件并使用兼容版本".into());
         }
         goal(self.goal_minutes)?;

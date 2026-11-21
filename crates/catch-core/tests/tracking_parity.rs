@@ -118,7 +118,7 @@ fn legacy_sessions_and_extensions_survive_migration_and_recovery() {
 #[test]
 fn future_schema_and_inconsistent_flattened_intervals_are_rejected() {
     let state = Document {
-        version: 3,
+        version: 4,
         ..Document::default()
     };
     assert!(state.migrated().is_err());

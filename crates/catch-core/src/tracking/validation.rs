@@ -131,7 +131,7 @@ fn validate_matters(matters: &[Matter], version: u32) -> Result<()> {
 }
 impl Document {
     pub fn validate(&self) -> Result<()> {
-        if ![1, 2].contains(&self.version) {
+        if ![1, 2, 3].contains(&self.version) {
             return Err("无法识别活动数据版本，请保留文件并使用兼容版本".into());
         }
         if let Some(value) = &self.checkpoint_at {

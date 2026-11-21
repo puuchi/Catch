@@ -17,7 +17,7 @@ enum ReadError {
 fn decode(bytes: &[u8]) -> std::result::Result<Document, ReadError> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| ReadError::Invalid(error.to_string()))?;
-    if !matches!(value["version"].as_u64(), Some(1 | 2))
+    if !matches!(value["version"].as_u64(), Some(1..=3))
         || value
             .get("sessionVersion")
             .is_some_and(|version| version.as_u64() != Some(1))

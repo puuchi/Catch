@@ -35,6 +35,80 @@ fn json(files: &profile::Files, name: &str) -> Value {
 }
 
 #[test]
+fn generation2_empty_profile_materializes_every_barrier_and_is_repeatable() {
+    let prepared = profile::prepare_generation2(Default::default(), context()).unwrap();
+    assert_eq!(json(&prepared, "activity-log.json")["version"], 3);
+    assert_eq!(json(&prepared, "catch-growth.json")["version"], 2);
+    assert_eq!(json(&prepared, "catch-finish-receipts.json")["version"], 3);
+    assert_eq!(
+        json(&prepared, "catch-profile-format.json"),
+        serde_json::json!({"version":1,"minWriterGeneration":2})
+    );
+    assert!(profile::preflight(&prepared).is_err());
+    assert_eq!(
+        profile::prepare_generation2(prepared.clone(), context()).unwrap(),
+        prepared
+    );
+}
+
+#[test]
+fn generation2_upgrade_preserves_recovered_v3_data_and_original_bytes() {
+    let original = fixture();
+    let legacy = profile::prepare(original.clone(), context()).unwrap();
+    let upgraded = profile::prepare_generation2(original.clone(), context()).unwrap();
+    assert_eq!(original, fixture());
+    for (name, bytes) in &legacy {
+        match name.as_str() {
+            "catch-profile-format.json" => continue,
+            "activity-log.json" | "catch-growth.json" | "catch-finish-receipts.json" => {
+                let mut old = json(&legacy, name);
+                let mut new = json(&upgraded, name);
+                old.as_object_mut().unwrap().remove("version");
+                new.as_object_mut().unwrap().remove("version");
+                assert_eq!(old, new, "{name}");
+            }
+            _ => assert_eq!(bytes, &upgraded[name], "{name}"),
+        }
+    }
+    assert!(profile::preflight(&upgraded).is_err());
+    assert_eq!(
+        profile::prepare_generation2(upgraded.clone(), context()).unwrap(),
+        upgraded
+    );
+}
+
+#[test]
+fn generation2_incomplete_or_mismatched_barriers_are_rejected() {
+    let complete = profile::prepare_generation2(fixture(), context()).unwrap();
+    for name in [
+        "activity-log.json",
+        "catch-growth.json",
+        "catch-finish-receipts.json",
+        "catch-profile-format.json",
+    ] {
+        let mut missing = complete.clone();
+        missing.remove(name);
+        assert!(
+            profile::preflight_generation2(&missing).is_err(),
+            "missing {name}"
+        );
+        let mut mismatch = complete.clone();
+        let mut value = json(&mismatch, name);
+        let field = if name == "catch-profile-format.json" {
+            "minWriterGeneration"
+        } else {
+            "version"
+        };
+        value[field] = 1.into();
+        mismatch.insert(name.into(), serde_json::to_vec(&value).unwrap());
+        assert!(
+            profile::preflight_generation2(&mismatch).is_err(),
+            "mismatch {name}"
+        );
+    }
+}
+
+#[test]
 fn released_v3_sample_preserves_ids_history_resources_todos_growth_settings_and_drafts() {
     let original = fixture();
     let before = original.clone();
