@@ -46,12 +46,12 @@
 | R19 升级/备份 | 部分满足（第一代保护已实现） | `catch-storage/src/backup.rs` 全量快照/校验/轮换/故障恢复；`catch-app/src/profile.rs` 内存候选升级与版本保护；`src-tauri/src/data_safety.rs` 启动先备份、原生创建/导出/整套恢复；BackupDialog紧凑入口 | 核心135、原生20、前端37/演示12及release通过；真实v3样例升级、子进程中断/回滚/junction/篡改/限额通过；原生恢复同窗口重载、导出15文件哈希及目录入口已观察。第二代旧程序拒写、覆盖安装、v2和真实磁盘满未验收；详见BATCH_03_VALIDATION |
 | R20 全部事项/重开 | 部分满足 | `crates/catch-core/src/tracking/commands.rs:591`UpdateMatter可在原ID重开，`:619`添加有效投入；`frontend/src/components/Editors.vue:206`可改状态；Current没有全部事项入口/筛选/名称搜索/明确重开，仍依赖日期时间轴 | 需跨多天稳定回找、同名ID独立、重复重开、原资料/历史/累计保留、待办完成状态独立；前端已结束卡片选择测试通过但不覆盖列表 |
 | R21 恢复上下文 | 部分满足 | `crates/catch-core/src/tracking/commands.rs:287`Resume在`:324`append；`tracking/mod.rs:147`append在`:156`置空progress。`frontend/src/components/Current.vue:77`只取新session草稿/进展，恢复为空；原ID/历史/有效时间已有 | 旧parity fixture也断言恢复空progress，不能算符合；需当前上下文与成果分离、明确清空、A/B草稿隔离、历史不改、不重复成果及所有恢复入口；先R19 |
-| R22 Esc收起 | 未满足 | `frontend/src/App.vue:175`已有请求收起事件/按钮，无主窗口Esc分层；`frontend/src/store.ts:165`可复用flushUi失败保窗/防重入；`Todos.vue:229`局部Esc取消新建会清草稿；tooltip等局部监听未统一消费 | 需IME/弹层/编辑/批量/普通浏览一次一层、repeat过滤、保存失败、草稿与计时连续；未运行交互 |
-| R23 展开恢复现场 | 部分满足 | `frontend/src/store.ts:18`UI状态、`:105`stash、`:186`恢复；`scroll.ts:3`滚动；但Todos归档日期/Trash筛选是局部ref（`Todos.vue:62`、`Trash.vue:12`），重建丢失；`Timeline.vue:131`主动定位可能覆盖滚动；未统一过滤失效编辑态 | `crates/catch-app/tests/view_session.rs:27`/`:48`有重建草稿/保存失败测试，现已随Rust全套通过；仍需真实收起重建、失效筛选/删除条目和不切换实际计时 |
+| R22 Esc收起 | 部分满足（统一层级已实现） | `frontend/src/keyboard.ts` capture路由；App普通浏览安全collapse；Modal/菜单/日期/资料/composer注册层，IME/229/重复过滤；store忙碌防重入 | 独立候选41项和release通过；浏览器长按/嵌套/草稿、原生设置→收起→重建通过；真实IME/原生保存失败和完整输入矩阵未测，见BATCH_04_VALIDATION |
+| R23 恢复现场 | 部分满足 | 既有UiState保留页面/选择/草稿；新增归档/回收站日期可选字段，scroll忽略隐藏元素零位置；后续列表现场另批交付 | 原生时间轴matter-a详情generation1→2保留27分钟/3次/3资料；完整滚动/失效对象/所有新列表仍待验收 |
 | R24 删除撤销 | 未满足 | `frontend/src/components/Timeline.vue:123`删除后清选择，`Todos.vue:117`直接dispatch；Trash可手动恢复，但没有短暂撤销入口、操作批次和幂等恢复 | 需单/批、事项/投入、连续删除、超时、冲突、失败、键盘和统计同步；与R07一并设计 |
 | R25 Ctrl+F | 未满足 | App无Ctrl+F路由；当前没有列表搜索框和清查询→退搜索→收起的层级 | 依赖R17/R20/R22；需当前列表范围、弹窗/速记/IME不抢焦点、重复聚焦和WebView查找抑制实操 |
-| R26 快捷键提示 | 部分满足 | `frontend/src/tooltip.ts:70`已有hover/focus-visible提示；`App.vue:231`收起仅“收起”，没有键位；其他真实键位未统一呈现 | 前端`ui-contracts.test.ts`已通过，但仅检查tooltip实现约束；需实际快捷键交付后同步提示并验证长文字/大字号及禁用范围 |
-| R27 关闭恢复焦点 | 部分满足 | `frontend/src/components/Modal.vue:8`原生showModal/close，未统一入口记录/失效fallback/嵌套恢复；`ActionMenu.vue:16`仅检查isConnected，`DatePicker.vue:9`与`HistoryFilters.vue:14`有局部preventScroll恢复 | 原生dialog可能具备默认行为，完整符合性仍需进一步验证；缺保存/取消/Esc、嵌套、入口删除/禁用、重建与Tab实操，不能仅凭浏览器默认判通过 |
+| R26 快捷键提示 | 部分满足 | 收起提示Esc及浏览范围，Modal/操作菜单/日期关闭显示当前真实Esc；tooltip沿用鼠标/焦点 | 独立候选tooltip契约及类型/构建通过；Ctrl+F待搜索批次，全部大字号长提示组合未测 |
+| R27 弹窗焦点 | 部分满足（统一策略已实现） | keyboard captureFocus/afterClose/可见入口判断；Modal/菜单/Calendar/Time统一返回；失效入口局部fallback，嵌套保持modal约束 | 浏览器嵌套日期、菜单编辑取消、备份弹窗与资料选择器实际回焦通过；失效入口/原生输入法/窗口重建全矩阵未验收 |
 
 ## 优先风险与可复用测试
 

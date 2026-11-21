@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { host } from './bridge';
 import {
@@ -34,9 +34,20 @@ import PlantSprite from './components/PlantSprite.vue';
 import Modal from './components/Modal.vue';
 import { human } from './display';
 import type { Owner, Page } from './models';
+import {
+  afterClose,
+  captureFocus,
+  editingElement,
+  escapeRouter,
+  installKeyboardRouter,
+} from './keyboard';
 const ready = ref(false),
   quitConfirm = ref(false);
 const growthTop = ref(0);
+let restorePanelFocus = () => {};
+let removeKeyboard = () => {};
+let removeBrowseLayer = () => {};
+let removePanelLayer = () => {};
 function updateViewport() {
   const scale = preferences.uiScale / 100;
   document.body.style.zoom = String(scale);
@@ -49,11 +60,15 @@ function positionGrowth() {
     growthTop.value = strip.getBoundingClientRect().bottom / (preferences.uiScale / 100) + 4;
 }
 function toggleGrowth() {
+  if (!ui.growthOpen)
+    restorePanelFocus = captureFocus(document.querySelector<HTMLElement>('.growth-strip'));
   positionGrowth();
   ui.growthOpen = !ui.growthOpen;
   ui.settingsOpen = false;
 }
 function toggleAppearance() {
+  if (!ui.settingsOpen)
+    restorePanelFocus = captureFocus(document.querySelector<HTMLElement>('#btnAppearance'));
   ui.settingsOpen = !ui.settingsOpen;
   ui.growthOpen = false;
 }
@@ -148,6 +163,31 @@ async function confirmedQuit() {
   }
 }
 onMounted(async () => {
+  removeKeyboard = installKeyboardRouter();
+  removePanelLayer = escapeRouter.register({
+    active: () => !!ui.settingsOpen || !!ui.growthOpen,
+    close: () => {
+      ui.settingsOpen = false;
+      ui.growthOpen = false;
+      afterClose(restorePanelFocus);
+    },
+    priority: 20,
+  });
+  removeBrowseLayer = escapeRouter.register({
+    active: () => ready.value,
+    close: () => {
+      if (busy.value || savingPreferences.value) return;
+      if (document.querySelector('dialog[open],[role="menu"]')) return;
+      if (editingElement(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur();
+        document
+          .querySelector<HTMLElement>('.module-tabs .selected')
+          ?.focus({ preventScroll: true });
+        return;
+      }
+      void collapse();
+    },
+  });
   try {
     await initialize();
     ready.value = true;
@@ -210,6 +250,12 @@ function outside(event: PointerEvent) {
     ui.growthOpen = false;
 }
 document.addEventListener('pointerdown', outside);
+onBeforeUnmount(() => {
+  removeKeyboard();
+  removeBrowseLayer();
+  removePanelLayer();
+  document.removeEventListener('pointerdown', outside);
+});
 </script>
 <template>
   <header
@@ -236,9 +282,9 @@ document.addEventListener('pointerdown', outside);
       ><button v-tooltip="'最小化'" aria-label="最小化" @pointerdown.stop @click="host.minimize()">
         <Icon name="minus" /></button
       ><button
-        v-tooltip="'收起'"
+        v-tooltip="'收起 · Esc（浏览时）'"
         aria-label="收起"
-        :disabled="!ready"
+        :disabled="!ready || !!busy || savingPreferences"
         @pointerdown.stop
         @click="collapse"
       >

@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue';
+import { ref } from 'vue';
 import Icon from './Icon.vue';
 import CalendarDialog from './CalendarDialog.vue';
 defineProps<{ modelValue: string | null }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string | null] }>();
 const opened = ref(false),
   trigger = ref<HTMLButtonElement>();
-async function close() {
+function close() {
   opened.value = false;
-  await nextTick();
-  trigger.value?.focus({ preventScroll: true });
 }
 </script>
 <template>

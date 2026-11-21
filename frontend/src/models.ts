@@ -192,6 +192,10 @@ export interface UiState {
   composerSchedule: Schedule | null;
   composerStartsOn: string;
   goalDraft: string | null;
+  archiveFrom?: string;
+  archiveTo?: string;
+  trashFrom?: string;
+  trashTo?: string;
 }
 export interface Preferences {
   transparency: number;

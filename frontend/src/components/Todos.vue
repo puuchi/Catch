@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { escapeRouter } from '../keyboard';
 import Icon from './Icon.vue';
 import Resources from './Resources.vue';
 import ValidationHint from './ValidationHint.vue';
@@ -60,8 +61,18 @@ function compositionEnd() {
   compositionEnded = performance.now();
 }
 const scroll = ref<HTMLElement>();
-const archiveFrom = ref(''),
-  archiveTo = ref('');
+const archiveFrom = computed({
+    get: () => ui.archiveFrom || '',
+    set: (value) => {
+      ui.archiveFrom = value;
+    },
+  }),
+  archiveTo = computed({
+    get: () => ui.archiveTo || '',
+    set: (value) => {
+      ui.archiveTo = value;
+    },
+  });
 const saveScroll = useScroll(scroll, () => (ui.history ? 'history' : 'todos'));
 const rows = computed(() => {
   if (!state.value) return [];
@@ -238,10 +249,6 @@ function cancelComposer() {
 function composerKey(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || performance.now() - compositionEnded < 80)
     return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    cancelComposer();
-  }
   if (event.key !== 'Enter' || event.repeat) return;
   const target = event.target as HTMLElement;
   if (
@@ -252,7 +259,34 @@ function composerKey(event: KeyboardEvent) {
     void create();
   }
 }
-onBeforeUnmount(() => clearTimeout(clickTimer));
+let removeComposerLayer = () => {};
+let removeResourceLayer = () => {};
+onMounted(() => {
+  removeResourceLayer = escapeRouter.register({
+    active: () => addingResources.value,
+    priority: 30,
+    close: () => {
+      addingResources.value = false;
+      document
+        .querySelector<HTMLElement>('#todoComposer [aria-label="添加资料"]')
+        ?.focus({ preventScroll: true });
+    },
+  });
+  removeComposerLayer = escapeRouter.register({
+    active: () => !!ui.composerExpanded,
+    priority: 10,
+    close: () => {
+      ui.composerExpanded = false;
+      validation.value = '';
+      document.querySelector<HTMLElement>('.module-tabs .selected')?.focus({ preventScroll: true });
+    },
+  });
+});
+onBeforeUnmount(() => {
+  clearTimeout(clickTimer);
+  removeComposerLayer();
+  removeResourceLayer();
+});
 </script>
 <template>
   <section class="module-page todos-page" aria-label="待办">

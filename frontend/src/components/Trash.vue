@@ -9,8 +9,18 @@ import { human, duration } from '../display';
 import { inDateRange } from '../history';
 import { useScroll } from '../scroll';
 const scroll = ref<HTMLElement>();
-const from = ref(''),
-  to = ref('');
+const from = computed({
+  get: () => ui.trashFrom || '',
+  set: (value) => {
+    ui.trashFrom = value;
+  },
+});
+const to = computed({
+  get: () => ui.trashTo || '',
+  set: (value) => {
+    ui.trashTo = value;
+  },
+});
 const saving = ref(false);
 const locked = computed(() => saving.value || !!busy.value);
 const saveScroll = useScroll(scroll, () => `trash:${ui.trashFilter}:${from.value}:${to.value}`);

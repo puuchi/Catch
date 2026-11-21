@@ -2,7 +2,7 @@ import { onMounted, onBeforeUnmount, nextTick, watch, type Ref } from 'vue';
 import { ui } from './store';
 export function useScroll(element: Ref<HTMLElement | undefined>, key: () => string) {
   const save = () => {
-    if (element.value) ui.scroll[key()] = element.value.scrollTop;
+    if (element.value?.getClientRects().length) ui.scroll[key()] = element.value.scrollTop;
   };
   const restore = async () => {
     await nextTick();

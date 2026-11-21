@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import { afterClose, captureFocus, escapeRouter } from '../keyboard';
 import DateField from './DateField.vue';
 import Icon from './Icon.vue';
 const from = defineModel<string>('from', { required: true });
@@ -12,9 +13,21 @@ const id = useId();
 const active = computed(() => !!from.value || !!to.value);
 const range = computed(() => `${from.value || '…'} — ${to.value || '…'}`);
 function close() {
+  const restore = captureFocus(trigger.value);
   expanded.value = false;
-  trigger.value?.focus({ preventScroll: true });
+  afterClose(restore);
 }
+let unregister = () => {};
+watch(
+  expanded,
+  (opened) => {
+    unregister();
+    if (opened)
+      unregister = escapeRouter.register({ active: () => expanded.value, close, priority: 30 });
+  },
+  { flush: 'sync' },
+);
+onBeforeUnmount(() => unregister());
 const options = [
   { id: 'all', label: '全部', icon: 'list' },
   { id: 'todo', label: '待办', icon: 'check' },
@@ -63,14 +76,7 @@ const options = [
         <Icon :name="option.icon" />{{ option.label }}
       </button>
     </div>
-    <div
-      v-if="expanded"
-      :id="id"
-      class="history-date-panel"
-      role="group"
-      aria-label="日期范围筛选"
-      @keydown.esc.stop.prevent="close"
-    >
+    <div v-if="expanded" :id="id" class="history-date-panel" role="group" aria-label="日期范围筛选">
       <div class="history-date-range">
         <DateField v-model="from" :label="`${dateLabel}起始`" placeholder="起始日期" />
         <span aria-hidden="true">—</span>

@@ -4,10 +4,13 @@ import { now } from '../store';
 import { inputTime } from '../display';
 import { withTime } from './session-time';
 import Icon from './Icon.vue';
+import { afterClose, captureFocus, escapeRouter } from '../keyboard';
 const value = defineModel<string>({ required: true });
 defineProps<{ label: string; hideLabel?: boolean }>();
 const id = useId();
 const picker = ref<HTMLDialogElement>();
+let restoreFocus = () => {};
+let unregister = () => {};
 const milliseconds = ref('');
 const fields = [
   { key: 'year', name: '年', min: 1, max: 9999 },
@@ -52,6 +55,8 @@ const valid = computed(() => {
   );
 });
 function open() {
+  if (picker.value?.open) return;
+  restoreFocus = captureFocus();
   const source = value.value || inputTime(new Date(now.value).toISOString());
   parts.value = {
     year: source.slice(0, 4),
@@ -63,9 +68,19 @@ function open() {
   };
   milliseconds.value = source.slice(19);
   picker.value?.showModal();
+  unregister = escapeRouter.register({
+    active: () => !!picker.value?.open,
+    close,
+    priority: 100,
+    modal: true,
+    root: () => picker.value,
+  });
 }
 function close() {
+  const wasOpen = !!picker.value?.open;
+  unregister();
   picker.value?.close();
+  if (wasOpen) afterClose(restoreFocus);
 }
 function confirm() {
   if (!valid.value) return;
@@ -79,6 +94,7 @@ function updateTime(event: Event) {
   );
 }
 function pickerKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return;
   event.stopPropagation();
   if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') {
     event.preventDefault();
@@ -122,7 +138,7 @@ onBeforeUnmount(close);
       ref="picker"
       class="time-popover"
       :aria-label="`${label}日期和时间`"
-      @cancel.prevent.stop="close"
+      @cancel.prevent.stop
       @click.stop="$event.target === picker && close()"
       @keydown="pickerKey"
     >

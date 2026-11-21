@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, useId, watch } from 'vue';
+import { ref, useId, watch } from 'vue';
 import Icon from './Icon.vue';
 import CalendarDialog from './CalendarDialog.vue';
 import { parseDate } from '../calendar';
@@ -29,10 +29,8 @@ function typing(event: Event) {
   invalid.value = false;
   if (!draft.value || parseDate(draft.value)) value.value = draft.value;
 }
-async function close() {
+function close() {
   opened.value = false;
-  await nextTick();
-  input.value?.focus({ preventScroll: true });
 }
 </script>
 <template>

@@ -56,6 +56,7 @@ export function installTooltips(app: App) {
   }
 
   function key(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229 || event.repeat) return;
     dismissed = event.key === 'Escape';
     if (dismissed) hide();
   }

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { calendarDays, dateValue, parseDate } from '../calendar';
 import { now } from '../store';
 import Icon from './Icon.vue';
+import { afterClose, captureFocus, escapeRouter } from '../keyboard';
 const props = defineProps<{ value: string; label: string; clearable?: boolean }>();
 const emit = defineEmits<{ select: [value: string]; close: [] }>();
 const dialog = ref<HTMLDialogElement>();
+const restoreFocus = captureFocus();
+let unregister = () => {};
 const initial = parseDate(props.value) || new Date(now.value);
 const year = ref(initial.getFullYear()),
   month = ref(initial.getMonth());
@@ -41,8 +44,20 @@ async function keyboard(event: KeyboardEvent, value: string) {
 }
 onMounted(async () => {
   dialog.value?.showModal();
+  unregister = escapeRouter.register({
+    active: () => !!dialog.value?.open,
+    close: () => emit('close'),
+    priority: 100,
+    modal: true,
+    root: () => dialog.value,
+  });
   await nextTick();
   dialog.value?.querySelector<HTMLButtonElement>(`[data-date="${active.value}"]`)?.focus();
+});
+onBeforeUnmount(() => {
+  unregister();
+  dialog.value?.close();
+  afterClose(restoreFocus);
 });
 </script>
 <template>
@@ -50,15 +65,14 @@ onMounted(async () => {
     ref="dialog"
     class="calendar-dialog"
     :aria-label="`选择${label}`"
-    @cancel.prevent.stop="emit('close')"
-    @keydown.stop
+    @cancel.prevent.stop
     @click.stop="$event.target === dialog && emit('close')"
   >
     <header class="calendar-heading">
       <span>{{ label }}</span><button
         type="button"
         class="icon-button"
-        v-tooltip="'关闭日历'"
+        v-tooltip="'关闭日历 · Esc'"
         aria-label="关闭日历"
         @click="emit('close')"
       >

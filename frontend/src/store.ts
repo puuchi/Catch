@@ -169,7 +169,7 @@ export async function dispatch(group: Group, type: string, payload: Record<strin
   }
 }
 export async function collapse() {
-  if (closing || savingPreferences.value) return;
+  if (closing || savingPreferences.value || busy.value) return;
   closing = true;
   clearTimeout(saveTimer);
   try {

@@ -2,6 +2,13 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import Icon from './Icon.vue';
 import { applicationScale } from '../ui-scale';
+import {
+  afterClose,
+  captureFocus,
+  escapeRouter,
+  rememberFocus,
+  visibleFocusTarget,
+} from '../keyboard';
 
 const props = defineProps<{
   items: { id: string; label: string; icon: string; disabled?: boolean; danger?: boolean }[];
@@ -12,26 +19,25 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [id: string]; close: [] }>();
 const menu = ref<HTMLElement>();
+const restoreFocus = captureFocus(props.trigger);
+let unregister = () => {};
+let forgetFocus = () => {};
+let restoreOnClose = true;
 const position = ref({
   left: `${props.x / applicationScale()}px`,
   top: `${props.y / applicationScale()}px`,
 });
 
 function close(restoreFocus = false) {
-  if (restoreFocus && props.trigger?.isConnected) props.trigger.focus({ preventScroll: true });
+  restoreOnClose = restoreFocus;
   emit('close');
 }
 function outside(event: PointerEvent) {
   if (!menu.value?.contains(event.target as Node)) close();
 }
 function key(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    close(true);
-    return;
-  }
   if (event.key === 'Tab') {
+    event.preventDefault();
     close(true);
     return;
   }
@@ -55,7 +61,18 @@ function key(event: KeyboardEvent) {
 function dismiss() {
   close();
 }
+function select(id: string) {
+  if (visibleFocusTarget(props.trigger)) props.trigger.focus({ preventScroll: true });
+  emit('select', id);
+  emit('close');
+}
 onMounted(async () => {
+  unregister = escapeRouter.register({
+    active: () => !!menu.value?.isConnected,
+    close: () => close(true),
+    priority: 100,
+  });
+  if (menu.value) forgetFocus = rememberFocus(menu.value, props.trigger);
   await nextTick();
   const rect = menu.value?.getBoundingClientRect();
   if (rect) {
@@ -74,6 +91,9 @@ onMounted(async () => {
   window.addEventListener('scroll', dismiss, true);
 });
 onBeforeUnmount(() => {
+  unregister();
+  forgetFocus();
+  if (restoreOnClose) afterClose(restoreFocus);
   document.removeEventListener('pointerdown', outside);
   window.removeEventListener('resize', dismiss);
   window.removeEventListener('scroll', dismiss, true);
@@ -98,13 +118,10 @@ onBeforeUnmount(() => {
         class="icon-button"
         :class="{ 'action-menu-danger': item.danger }"
         role="menuitem"
-        v-tooltip="item.label"
+        v-tooltip="`${item.label}（Esc 关闭菜单）`"
         :aria-label="item.label"
         :disabled="item.disabled"
-        @click="
-          emit('select', item.id);
-          emit('close');
-        "
+        @click="select(item.id)"
       >
         <Icon :name="item.icon" />
       </button>

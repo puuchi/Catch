@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { afterClose, captureFocus, escapeRouter } from '../keyboard';
 import Icon from './Icon.vue';
 import ActionMenu from './ActionMenu.vue';
 import { host } from '../bridge';
@@ -25,6 +26,27 @@ const key = computed(() => `${props.owner.kind}:${props.owner.id}`),
   }),
   adding = ref(false),
   menu = ref<{ resource: Resource; x: number; y: number; trigger?: HTMLElement } | null>(null);
+let unregister = () => {};
+watch(
+  adding,
+  (opened) => {
+    unregister();
+    if (opened)
+      unregister = escapeRouter.register({
+        active: () => adding.value,
+        priority: 30,
+        close: () => {
+          const restore = captureFocus(
+            container.value?.querySelector<HTMLElement>('.resource-add'),
+          );
+          adding.value = false;
+          afterClose(restore);
+        },
+      });
+  },
+  { flush: 'sync' },
+);
+onBeforeUnmount(() => unregister());
 function showMenu(event: MouseEvent, resource: Resource) {
   if (props.readonly) return;
   event.preventDefault();
