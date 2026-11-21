@@ -40,3 +40,7 @@ batch-01 至 batch-10 的产品入口保持 generation1，不能用于读写本�
 ## 交互与限制
 
 Release6 已在 Windows125% / 应用115% 下观察到修复后的完整输入区和保存行、两行草稿重启恢复、Enter 保存及主窗重新打开；使用生产 WebView 和隔离合成数据。普通 Win32 浮窗触发、托盘、真实 IME、系统通知、睡眠和完整多屏/DPI矩阵尚无全面实测证据。具体已观察及未完成场景以原生验证记录和最终矩阵为准。
+
+最终release7已使用交付目录exe完成修复后的短复测：浮窗按钮展开主窗成功；一分钟连续投入提示后安排休息，精确60000ms计划落盘；到期后额外等待28秒仍暂停，累计22:17不变；人工继续保留原ID/currentWork并清除休息计划，新session progress为空；手动暂停后由实际原生悬停打开浮窗并正常退出。普通悬停入口已有观察；无焦点抢占、原生拖动/直接点击、托盘和完整屏幕矩阵仍未验证。stderr仅既有Chromium注销警告1412。日志及详细边界见COMPANION_NATIVE_VALIDATION.md。
+
+最终还通过Windows PowerShell5.1验收脚本真实启动独立v3样例：原生界面编辑工作内容后暂停继续精确保留、历史成果不变；从全部事项重开原matter-a，默认资料写todo-open、“仅此事项”资料仅写原Matter，界面5份有效资料及来源标记与磁盘一致。无CompanionMode覆盖的正常悬停入口与电源退出通过。自动升级前12个v3源文件完整快照与固定样例原始字节/SHA256全部相同。证据见final-native-integration-smoke.json、final-acceptance-startup-backup.log及原生验证记录；其余完整矩阵仍如实保留。

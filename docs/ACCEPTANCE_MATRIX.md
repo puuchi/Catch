@@ -1,3 +1,5 @@
+> 当前集成验收状态见 [FINAL_ACCEPTANCE_MATRIX.md](FINAL_ACCEPTANCE_MATRIX.md)。本文保留初始盘点与逐批历史，旧行不表示最终实现状态。
+
 # 最终用户验收准备表
 
 更新：2026-11-21。当前处于持续实施，非最终“全部完成”报告。用户统一验收前，所有“待用户验收”均不能记为用户通过。代码依据和明确缺口见 REQUIREMENTS_COVERAGE.md；每批实际运行见 BATCH_*_VALIDATION.md；提交与数据回退见 CHECKPOINTS.md。

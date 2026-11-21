@@ -72,3 +72,12 @@ R06/R21及提醒/收集/陪伴侧文件引擎已冻结，独立暂存候选183�
 | `checkpoint/batch-08` | `c63e9016d08e4ba80dd94e88f7eb35c73f720c3a` | generation1；显式测试helper另见对应批次 |
 | `checkpoint/batch-09` | `79a5727bba707d671bf8bc77640403302971feb6` | generation1；显式测试helper另见对应批次 |
 | `checkpoint/batch-10` | `228c97207e1ea994b095b7ec4dfd1d72e780d54c` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-11` | `99a5f7f5ea797963ca2fa471aa52b3e0ad55dd15` | generation2；降级必须先恢复整套第一代兼容快照 |
+
+## checkpoint/batch-12 — R01–R27验收交付记录
+
+仅整理README、当前/历史覆盖说明、最终27行验收表、升级/恢复指南、Windows原生实测记录和隔离启动脚本。脚本支持新建合成profile及指定同一验收profile重开；已验证Windows PowerShell5.1兼容、拒绝非验收路径、已有实例时在创建数据前拒绝。验收表编号完整且本地文档链接检查通过，提交前diff检查通过。无需因文档变更重复编译未变更的产品源码。
+
+本检查点仍读写generation2，不变更数据格式。exe与batch-11源码一致，核心185/原生29/前端88/站点15及release结果未混算；最终Windows休息/主窗展开复测通过，真实toast、托盘完整菜单、IME、跨屏/DPI、R06/R21完整原生矩阵等缺口仍保留。完整本批提交号由 `git rev-parse 'checkpoint/batch-12^{}'` 读取，同时写入本机交付目录 `artifacts/acceptance-build/manifest.json`，避免文档自引用提交号。
+
+用户验收全部待统一进行。仅文档/脚本的程序回退可在退出后进行；若同时回退到第一代产品，必须另存当前现场并恢复整套第一代兼容快照，Git回退不能恢复数据。没有推送、合并、生成安装包或Release。

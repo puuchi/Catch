@@ -130,6 +130,10 @@ flowchart LR
 
 网页演示共用桌面版的 Vue 组件和样式，在浏览器里使用独立的示例数据。旧版 Electron 源码和构建说明可在 [v2.0.0 标签](https://github.com/puuchi/Catch/tree/v2.0.0) 查阅。[网页演示实现](site/README.md)
 
+## 本轮本地验收
+
+本轮本地验收使用独立合成数据，入口与恢复条件见[升级与本地验收](docs/UPGRADE_AND_ACCEPTANCE.md)，逐条状态见[R01–R27验收矩阵](docs/FINAL_ACCEPTANCE_MATRIX.md)。尚未发布安装包或Release；真实通知、输入法和多屏等未验证项按矩阵记录。
+
 ## 许可与致谢
 
 原创代码采用 [MIT 许可证](LICENSE)。项目来源、授权贡献，以及字体、绿芽和运行时的单独许可，详见 [第三方说明](THIRD_PARTY_NOTICES.md)。

@@ -1,3 +1,5 @@
+> 当前集成验收状态见 [FINAL_ACCEPTANCE_MATRIX.md](FINAL_ACCEPTANCE_MATRIX.md)。本文保留初始盘点与逐批历史，旧行不表示最终实现状态。
+
 # R01–R27 源码覆盖盘点
 
 盘点日期：2026-11-20（Asia/Shanghai）。基线：`main` / `0ba4f238472dc10bbbba7094289eda6f596e9c01`；实施分支 `feat/requirements-baseline-audit`。
