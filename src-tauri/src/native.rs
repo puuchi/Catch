@@ -736,6 +736,7 @@ mod windows {
         stage: u8,
         status: Option<Status>,
         size: i32,
+        timer: Option<String>,
     }
     // The 64-DIP target includes a 4-DIP shadow gutter around a 56-DIP card.
     const ART_SIDE: usize = 44;
@@ -830,6 +831,7 @@ mod windows {
             stage,
             status: status.clone(),
             size: side(hwnd).max(1),
+            timer: crate::companion::timer_text(&context.app),
         };
         if !force && context.last_paint.borrow().as_ref() == Some(&key) {
             return Ok(());
@@ -882,7 +884,7 @@ mod windows {
         // Nearest-neighbor sampling keeps the transparent pixel artwork crisp.
         let art_size = (size * ART_SIDE / SURFACE_SIDE as usize).max(1);
         let inset = (size - art_size) / 2;
-        for y in 0..art_size {
+        for y in 0..if key.timer.is_some() { 0 } else { art_size } {
             for x in 0..art_size {
                 let source = ((row * cell + y * cell / art_size) * image.width
                     + column * cell
@@ -898,6 +900,51 @@ mod windows {
                     ],
                     image.pixels[source + 3],
                 );
+            }
+        }
+        if let Some(text) = &key.timer {
+            let glyphs: [[u8; 5]; 11] = [
+                [7, 5, 5, 5, 7],
+                [2, 6, 2, 2, 7],
+                [7, 1, 7, 4, 7],
+                [7, 1, 7, 1, 7],
+                [5, 5, 7, 1, 1],
+                [7, 4, 7, 1, 7],
+                [7, 4, 7, 5, 7],
+                [7, 1, 1, 1, 1],
+                [7, 5, 7, 5, 7],
+                [7, 5, 7, 1, 7],
+                [0, 2, 0, 2, 0],
+            ];
+            let count = text.len();
+            let unit = ((size as f64 * 0.78) / (count * 4) as f64).floor().max(1.) as usize;
+            let left = (size - (count * 4 - 1) * unit) / 2;
+            let top = (size - 5 * unit) / 2;
+            for (index, ch) in text.bytes().enumerate() {
+                let glyph = &glyphs[if ch == b':' {
+                    10
+                } else {
+                    usize::from(ch - b'0')
+                }];
+                for (row, bits) in glyph.iter().enumerate() {
+                    for column in 0..3 {
+                        if bits & (1 << (2 - column)) != 0 {
+                            for dy in 0..unit {
+                                for dx in 0..unit {
+                                    let x = left + (index * 4 + column) * unit + dx;
+                                    let y = top + row * unit + dy;
+                                    if x < size && y < size {
+                                        composite(
+                                            &mut pixels[(y * size + x) * 4..][..4],
+                                            [46, 90, 73],
+                                            255,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         let color = match status {
@@ -1111,6 +1158,9 @@ mod windows {
                 return 0;
             }
             0x0200 => {
+                if context.drag.get().is_none() {
+                    crate::companion::hover(&context.app);
+                }
                 if let Some(mut drag) = context.drag.get() {
                     let mut cursor = Point::default();
                     unsafe {
@@ -1167,20 +1217,24 @@ mod windows {
                 return 0;
             }
             0x0205 => {
+                if crate::companion::available(&context.app) {
+                    crate::companion::open(&context.app, "tasks");
+                    return 0;
+                }
                 let app = context.app.clone();
                 let mut cursor = Point::default();
                 unsafe {
                     GetCursorPos(&mut cursor);
-                }
-                let selected = show_popup_menu(hwnd, cursor);
-                if selected == 1 {
-                    crate::expand(&app);
-                } else if selected == 2 {
-                    if let Err(error) = crate::request_exit(&app, true) {
-                        crate::report(&app, error);
+                    let selected = show_popup_menu(hwnd, cursor);
+                    if selected == 1 {
+                        crate::expand(&app);
+                    } else if selected == 2 {
+                        if let Err(error) = crate::request_exit(&app, true) {
+                            crate::report(&app, error);
+                        }
                     }
+                    return 0;
                 }
-                return 0;
             }
             _ => {}
         }
@@ -1296,6 +1350,18 @@ mod windows {
             return None;
         }
         Some(tauri::PhysicalPosition::new(rect.left, rect.top))
+    }
+    pub fn hovered(hwnd: isize) -> bool {
+        if hwnd == 0 || unsafe { IsWindowVisible(hwnd) } == 0 {
+            return false;
+        }
+        let mut point = Point::default();
+        let mut rect = Rect::default();
+        unsafe {
+            GetCursorPos(&mut point);
+            GetWindowRect(hwnd, &mut rect);
+        }
+        point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
     }
     pub fn fit_main(
         window: &tauri::WebviewWindow,
@@ -1527,6 +1593,17 @@ pub fn position(app: &AppHandle) -> Option<tauri::PhysicalPosition<i32>> {
     {
         let _ = app;
         None
+    }
+}
+pub fn hovered(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    {
+        windows::hovered(hwnd(app))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
     }
 }
 pub fn fit_main(

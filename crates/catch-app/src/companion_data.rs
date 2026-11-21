@@ -74,10 +74,16 @@ mod tests {
         }
     }
     #[test]
-    fn orphan_backup_blocks_empty_initialization(){
-        let disk=Memory::default();disk.write_atomic("catch-companion.json.bak",b"orphan").unwrap();
-        assert!(Store::open(&disk).is_err());assert!(disk.read(FILE).unwrap().is_none());
-        assert_eq!(disk.read("catch-companion.json.bak").unwrap().unwrap(),b"orphan");
+    fn orphan_backup_blocks_empty_initialization() {
+        let disk = Memory::default();
+        disk.write_atomic("catch-companion.json.bak", b"orphan")
+            .unwrap();
+        assert!(Store::open(&disk).is_err());
+        assert!(disk.read(FILE).unwrap().is_none());
+        assert_eq!(
+            disk.read("catch-companion.json.bak").unwrap().unwrap(),
+            b"orphan"
+        );
     }
     #[test]
     fn corrupt_future_and_unknown_fields_never_become_empty_data() {
@@ -122,5 +128,161 @@ mod tests {
         disk.write_atomic(FILE, b"external").unwrap();
         assert!(store.save(&disk, store.value.clone()).is_err());
         assert_eq!(disk.read(FILE).unwrap().unwrap(), b"external");
+    }
+
+    fn save_and_reopen(disk: &dyn Disk, store: &mut Store, next: Document) {
+        let mut expected = serde_json::to_value(&next).unwrap();
+        expected["revision"] = (store.value.revision + 1).into();
+        store.save(disk, next).unwrap();
+        *store = Store::open(disk).unwrap();
+        assert_eq!(serde_json::to_value(&store.value).unwrap(), expected);
+    }
+
+    #[test]
+    fn quotes_settings_and_active_rest_survive_file_reopen_without_coupling_switches() {
+        let directory = tempfile::tempdir().unwrap();
+        let disk = catch_storage::FileDisk::new(directory.path()).unwrap();
+        let mut store = Store::open(&disk).unwrap();
+        let mut next = store.value.clone();
+        next.draft = "  unfinished note\nkeep exact whitespace  ".into();
+        for (id, content, enabled) in [
+            ("a", " first quote\nsecond line ", true),
+            ("b", "other quote", false),
+        ] {
+            next.edit(
+                Edit::PutQuote {
+                    id: id.into(),
+                    text: content.into(),
+                    enabled,
+                },
+                100,
+            )
+            .unwrap();
+        }
+        save_and_reopen(&disk, &mut store, next);
+        assert_eq!(store.value.quotes.len(), 2);
+        assert_eq!(store.value.quotes[0].text, " first quote\nsecond line ");
+        assert!(store.value.quotes[0].enabled);
+        assert!(!store.value.quotes[1].enabled);
+
+        for (id, content, enabled) in [
+            ("a", "updated exact quote", false),
+            ("b", "other quote", true),
+        ] {
+            let mut next = store.value.clone();
+            next.edit(
+                Edit::PutQuote {
+                    id: id.into(),
+                    text: content.into(),
+                    enabled,
+                },
+                200,
+            )
+            .unwrap();
+            save_and_reopen(&disk, &mut store, next);
+        }
+        assert_eq!(store.value.quotes.len(), 2);
+        assert_eq!(store.value.quotes[0].text, "updated exact quote");
+        assert!(!store.value.quotes[0].enabled);
+        assert!(store.value.quotes[1].enabled);
+        let mut next = store.value.clone();
+        next.edit(Edit::DeleteQuote { id: "a".into() }, 300)
+            .unwrap();
+        save_and_reopen(&disk, &mut store, next);
+        assert_eq!(store.value.quotes.len(), 1);
+        assert_eq!(store.value.quotes[0].id, "b");
+
+        for (variant, quotes_enabled) in [
+            (Variant::Timer, false),
+            (Variant::Timer, true),
+            (Variant::Plant, true),
+            (Variant::Plant, false),
+        ] {
+            let mut next = store.value.clone();
+            next.edit(
+                Edit::Settings {
+                    variant: variant.clone(),
+                    quotes_enabled,
+                    break_settings: BreakSettings {
+                        enabled: true,
+                        after_minutes: 25,
+                        duration_minutes: 7,
+                    },
+                },
+                400,
+            )
+            .unwrap();
+            save_and_reopen(&disk, &mut store, next);
+            assert_eq!(store.value.variant, variant);
+            assert_eq!(store.value.quotes_enabled, quotes_enabled);
+            assert!(store.value.quotes[0].enabled);
+            assert_eq!(
+                store.value.draft,
+                "  unfinished note\nkeep exact whitespace  "
+            );
+            assert!(store.value.break_settings.enabled);
+            assert_eq!(store.value.break_settings.after_minutes, 25);
+            assert_eq!(store.value.break_settings.duration_minutes, 7);
+        }
+        let mut next = store.value.clone();
+        next.break_state = Some(BreakState {
+            target_id: "original-matter".into(),
+            started_at: 1000,
+            ends_at: 421_000,
+        });
+        save_and_reopen(&disk, &mut store, next);
+        let rest = store.value.break_state.as_ref().unwrap();
+        assert_eq!(rest.target_id, "original-matter");
+        assert_eq!((rest.started_at, rest.ends_at), (1000, 421_000));
+        let mut next = store.value.clone();
+        next.break_state = None;
+        save_and_reopen(&disk, &mut store, next);
+        assert!(store.value.break_state.is_none());
+    }
+
+    #[test]
+    fn invalid_rest_candidates_and_future_document_preserve_existing_file_and_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let disk = catch_storage::FileDisk::new(directory.path()).unwrap();
+        let mut store = Store::open(&disk).unwrap();
+        let mut next = store.value.clone();
+        next.draft = "retained draft".into();
+        save_and_reopen(&disk, &mut store, next);
+        let next = store.value.clone();
+        save_and_reopen(&disk, &mut store, next);
+        let primary = disk.read(FILE).unwrap();
+        let backup = disk.read("catch-companion.json.bak").unwrap();
+        let original = serde_json::to_value(&store.value).unwrap();
+        for (after, duration) in [(0, 5), (481, 5), (25, 0), (25, 121)] {
+            let mut invalid = store.value.clone();
+            invalid.break_settings = BreakSettings {
+                enabled: false,
+                after_minutes: after,
+                duration_minutes: duration,
+            };
+            assert!(store.save(&disk, invalid).is_err());
+            assert_eq!(disk.read(FILE).unwrap(), primary);
+            assert_eq!(disk.read("catch-companion.json.bak").unwrap(), backup);
+            assert_eq!(
+                serde_json::to_value(&Store::open(&disk).unwrap().value).unwrap(),
+                original
+            );
+        }
+        let mut invalid = store.value.clone();
+        invalid.break_state = Some(BreakState {
+            target_id: "original-matter".into(),
+            started_at: 1000,
+            ends_at: 1000,
+        });
+        assert!(store.save(&disk, invalid).is_err());
+        assert_eq!(disk.read(FILE).unwrap(), primary);
+        assert_eq!(disk.read("catch-companion.json.bak").unwrap(), backup);
+        let mut future = original;
+        future["version"] = 2.into();
+        let future_bytes = serde_json::to_vec(&future).unwrap();
+        disk.write_atomic(FILE, &future_bytes).unwrap();
+        assert!(Store::open(&disk).is_err());
+        assert_eq!(disk.read(FILE).unwrap().unwrap(), future_bytes);
+        assert_eq!(disk.read("catch-companion.json.bak").unwrap(), backup);
     }
 }

@@ -2,7 +2,12 @@ use super::*;
 use catch_storage::backup::{self, BackupInfo, BackupMetadata, ProfileFiles};
 use std::path::Path;
 
-fn metadata(reason: &str, isolated: bool) -> Result<BackupMetadata, String> {
+fn metadata(reason: &str, isolated: bool, files: &ProfileFiles) -> Result<BackupMetadata, String> {
+    let generation = files
+        .get("catch-profile-format.json")
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .and_then(|value| value["minWriterGeneration"].as_u64())
+        .unwrap_or(1) as u32;
     Ok(BackupMetadata {
         reason: reason.into(),
         created_at: catch_core::tracking::iso(clock::now())?,
@@ -11,9 +16,13 @@ fn metadata(reason: &str, isolated: bool) -> Result<BackupMetadata, String> {
             .unwrap_or("local-uncommitted")
             .into(),
         profile_kind: if isolated { "isolated" } else { "production" }.into(),
-        format_fingerprint: "activity:1,2/session:1;recurrence,growth,ui:1;receipts:legacy,2"
-            .into(),
-        writer_generation: 1,
+        format_fingerprint: if generation == 2 {
+            "activity:3/session:1;growth:2;recurrence,ui:1;receipts:3"
+        } else {
+            "activity:1,2/session:1;recurrence,growth,ui:1;receipts:legacy,2"
+        }
+        .into(),
+        writer_generation: generation,
         migration_id: None,
     })
 }
@@ -21,7 +30,7 @@ fn summary(info: &BackupInfo) -> Value {
     json!({"id":info.manifest.id,"createdAt":info.manifest.metadata.created_at,"reason":info.manifest.metadata.reason})
 }
 fn candidate(files: ProfileFiles, now: i64, day: &str, id: &str) -> Result<ProfileFiles, String> {
-    let mut result = catch_app::profile::prepare(
+    let mut result = catch_app::profile::prepare_generation2(
         files,
         Context {
             now,
@@ -52,18 +61,23 @@ pub(super) fn startup(
     id: &str,
 ) -> Result<(), String> {
     let original = backup::read_profile(directory)?;
+    catch_app::profile::preflight_recovery_sources(&original)?;
     if let Some(marker) = original.get("catch-profile-format.json") {
-        catch_app::profile::preflight(
-            &[("catch-profile-format.json".into(), marker.clone())].into(),
-        )?;
+        let marker: Value =
+            serde_json::from_slice(marker).map_err(|e| format!("数据版本标记损坏：{e}"))?;
+        if marker["version"].as_u64() != Some(1)
+            || !matches!(marker["minWriterGeneration"].as_u64(), Some(1 | 2))
+        {
+            return Err("数据需要其他兼容版本，已停止写入".into());
+        }
     }
-    backup::recover(directory)?;
+    backup::recover_generation2(directory)?;
     let before = backup::read_profile(directory)?;
-    catch_app::profile::preflight(&before)?;
+    catch_app::profile::preflight_generation2(&before)?;
     let after = candidate(before.clone(), now, day, id)?;
     if before != after {
-        backup::create(directory, metadata("startup", isolated)?)?;
-        backup::commit(directory, &before, &after)?;
+        backup::create(directory, metadata("startup", isolated, &before)?)?;
+        backup::commit_generation2(directory, &before, &after)?;
     }
     Ok(())
 }
@@ -76,12 +90,15 @@ fn protected_backup(desktop: &mut Desktop, reason: &str) -> Result<BackupInfo, S
     let files = backup::read_profile(&desktop.directory)?;
     let now = clock::now();
     candidate(
-        files,
+        files.clone(),
         now,
         &clock::day(now),
         &uuid::Uuid::new_v4().to_string(),
     )?;
-    backup::create(&desktop.directory, metadata(reason, desktop.isolated)?)
+    backup::create(
+        &desktop.directory,
+        metadata(reason, desktop.isolated, &files)?,
+    )
 }
 #[tauri::command]
 pub(super) async fn backup_status(
@@ -169,7 +186,7 @@ pub(super) async fn restore_backup(
         { let state=app.state::<Runtime>(); let desktop=state.lock().map_err(|_|"状态锁失败")?; ensure(&window,&desktop,generation)?; }
         let Some(source)=rfd::FileDialog::new().set_parent(&window).set_title("选择含 manifest.json 的 Catch 备份目录").pick_folder() else { return Ok(false); };
         let verified=backup::verify(&source)?;
-        if verified.manifest.metadata.writer_generation != 1 {
+        if !matches!(verified.manifest.metadata.writer_generation, 1 | 2) {
             return Err("备份需要其他数据版本，请使用兼容版本恢复".into());
         }
         let now=clock::now();
@@ -189,7 +206,7 @@ pub(super) async fn restore_backup(
             for name in verified.files.keys() { target.remove(name); }
             target.extend(restored);
             desktop.maintenance=true;
-            backup::commit(&desktop.directory,&before,&target)?;
+            backup::commit_generation2(&desktop.directory,&before,&target)?;
             desktop.service=Service::open(desktop.disk.clone(),Context{now,local_day:&day,new_id:&id}).map_err(|e|e.message)?;
             desktop.view.reload_after_restore()?;
             desktop.view.begin_open()?.ok_or("恢复后的窗口状态无效")?;
@@ -197,10 +214,17 @@ pub(super) async fn restore_backup(
             desktop.day=day;
             desktop.minimum_size=None;
             desktop.hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as isize;
-            desktop.maintenance=false;
             Ok(desktop.preferences.pinned)
         })();
         let pinned=match result { Ok(pinned)=>pinned, Err(error)=>{ emit_state(&app); return Err(format!("恢复未完成：{error}。请退出并重新启动以安全恢复，勿手动混搭文件。")); } };
+          if let Err(error)=super::reminders::reload(&app) {
+              if let Ok(mut desktop)=app.state::<Runtime>().lock(){desktop.maintenance=true;}
+              return Err(format!("数据已恢复，截止提醒重新载入失败：{error}。请退出后重启。"));
+          }
+        if let Err(error)=super::companion::reload(&app) {
+            return Err(format!("数据已恢复，收集与陪伴重新载入失败：{error}。请退出后重启。"));
+        }
+        app.state::<Runtime>().lock().map_err(|_|"状态锁失败")?.maintenance=false;
         // Keep the HWND; destroying and immediately rebuilding races Tauri label removal.
         if let Err(error)=window.set_always_on_top(pinned).and_then(|_|window.reload()) {
             if let Ok(mut desktop)=app.state::<Runtime>().lock(){desktop.maintenance=true;}
@@ -265,11 +289,20 @@ mod tests {
         startup(dir.path(), true, now, "2023-11-14", "startup-test").unwrap();
         let backups = backup::list(dir.path()).unwrap();
         assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].manifest.metadata.writer_generation, 1);
         assert_eq!(
             backup::verify(&backups[0].path).unwrap().files["catch-preferences.json"],
             original
         );
         let current = backup::read_profile(dir.path()).unwrap();
+        assert!(catch_app::profile::preflight(&current).is_err());
+        catch_app::profile::preflight_generation2(&current).unwrap();
+        assert_eq!(
+            metadata("manual", true, &current)
+                .unwrap()
+                .writer_generation,
+            2
+        );
         assert_eq!(
             serde_json::from_slice::<Value>(&current["catch-preferences.json"]).unwrap()
                 ["transparency"],
@@ -278,5 +311,116 @@ mod tests {
         startup(dir.path(), true, now, "2023-11-14", "startup-repeat").unwrap();
         assert_eq!(backup::read_profile(dir.path()).unwrap(), current);
         assert_eq!(backup::list(dir.path()).unwrap().len(), 1);
+    }
+    #[test]
+    fn future_marker_stops_before_any_restore_journal_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("catch-profile-format.json"),
+            br#"{"version":1,"minWriterGeneration":3}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("catch-restore-pending.json"),
+            b"not a supported journal",
+        )
+        .unwrap();
+        let before = backup::read_profile(dir.path()).unwrap();
+        let journal = fs::read(dir.path().join("catch-restore-pending.json")).unwrap();
+        let error = startup(
+            dir.path(),
+            true,
+            1_700_000_000_000,
+            "2023-11-14",
+            "future-marker",
+        )
+        .unwrap_err();
+        assert!(error.contains("兼容版本"));
+        assert_eq!(backup::read_profile(dir.path()).unwrap(), before);
+        assert_eq!(
+            fs::read(dir.path().join("catch-restore-pending.json")).unwrap(),
+            journal
+        );
+    }
+
+    #[test]
+    fn invalid_sidecar_primary_or_backup_stops_before_valid_resource_recovery() {
+        for name in [
+            "catch-companion.json",
+            "catch-companion.json.bak",
+            "catch-reminders.json",
+            "catch-reminders.json.bak",
+        ] {
+            for invalid in [
+                b"{".as_slice(),
+                br#"{"version":2}"#.as_slice(),
+                br#"{"version":1}"#.as_slice(),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let context = Context {
+                    now: 0,
+                    local_day: "1970-01-01",
+                    new_id: "test",
+                };
+                let mut files =
+                    catch_app::profile::prepare_generation2(Default::default(), context).unwrap();
+                let records = catch_core::todos::Document::default()
+                    .apply(
+                        &catch_core::todos::Command::Create(catch_core::todos::Fields {
+                            text: "Recovery must not create this todo".into(),
+                            notes: String::new(),
+                            urgent: false,
+                            deadline: None,
+                        }),
+                        0,
+                        catch_core::todos::Context {
+                            now: 0,
+                            local_day: "1970-01-01",
+                            new_id: "new-todo",
+                        },
+                    )
+                    .unwrap();
+                let changes: Vec<_> = [
+                    "activity-log.json",
+                    "todos.json",
+                    "archive.json",
+                    "catch-recurrences.json",
+                ]
+                .into_iter()
+                .map(|file| {
+                    let before = files
+                        .get(file)
+                        .map(|bytes| String::from_utf8(bytes.clone()).unwrap());
+                    let after = match file {
+                        "todos.json" => serde_json::to_string(&records.todos).unwrap(),
+                        "archive.json" => "[]".into(),
+                        "catch-recurrences.json" => {
+                            serde_json::to_string(&catch_core::recurrence::Document::default())
+                                .unwrap()
+                        }
+                        _ => before.clone().unwrap(),
+                    };
+                    json!({"file":file,"before":before,"after":after})
+                })
+                .collect();
+                let guard = serde_json::to_vec(
+                    &json!({"version":3,"resourcesTransaction":{"version":1,"changes":changes}}),
+                )
+                .unwrap();
+                assert!(catch_storage::resources::is_pending(&guard).unwrap());
+                files.insert("catch-finish-pending.json".into(), guard);
+                files.insert(name.into(), invalid.to_vec());
+                for (file, bytes) in &files {
+                    fs::write(dir.path().join(file), bytes).unwrap();
+                }
+                let before = backup::read_profile(dir.path()).unwrap();
+                assert!(
+                    startup(dir.path(), true, 0, "1970-01-01", "test").is_err(),
+                    "{name}"
+                );
+                assert_eq!(backup::read_profile(dir.path()).unwrap(), before, "{name}");
+                assert!(!dir.path().join("backups").exists());
+            }
+        }
     }
 }

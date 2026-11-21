@@ -1,5 +1,7 @@
 # 实施计划与进度
 
+> 当前交付状态以 [FINAL_ACCEPTANCE_MATRIX.md](FINAL_ACCEPTANCE_MATRIX.md) 为准；本文件早期阶段的“待开始/部分满足”保留为实施历史，不代表最终实现状态。原生第二代激活见 [BATCH_14_NATIVE_CHECKPOINT.md](BATCH_14_NATIVE_CHECKPOINT.md)，用户验收全部待统一进行。
+
 更新日期：2026-11-21（Asia/Shanghai）。需求权威为 [CURRENT_REQUIREMENTS.md](CURRENT_REQUIREMENTS.md)；源码基线、逐项盘点、实际检查见 [REQUIREMENTS_COVERAGE.md](REQUIREMENTS_COVERAGE.md) 和 [BASELINE_VALIDATION.md](BASELINE_VALIDATION.md)。
 
 ## 当前交付边界
@@ -130,3 +132,7 @@ R06/R21及提醒/收集/陪伴侧文件引擎已冻结，独立暂存候选183�
 ## checkpoint/batch-10 — 连续性/陪伴前端
 
 生产Vue第二代分支与统一浮窗组件已接，独立候选88项前端、15项站点、类型/双入口构建/站点构建/格式通过。产品原生仍generation1，新功能由下一批激活并实测；用户验收待进行。字段与回退见BATCH_13_FRONTEND_CHECKPOINT.md，提醒Browser mock见BATCH_11。
+
+## checkpoint/batch-11 — 原生第二代集成
+
+激活 R06/R08–R15/R18/R19/R21 的原生入口和第二代保护；整合统一浮窗、托盘、提醒与上下文。独立候选核心185通过/4默认忽略、原生29通过、前端88及站点15通过，两个Rust工作区严格Clippy和前端类型/格式通过。详细构建、原生交互结果和版本回退条件见 BATCH_14_NATIVE_CHECKPOINT.md、COMPANION_NATIVE_VALIDATION.md 与 FINAL_ACCEPTANCE_MATRIX.md。R16继续排除；全部用户验收待统一进行。最终交付文档与隔离启动脚本整理为后续独立检查点，不再扩大业务范围。

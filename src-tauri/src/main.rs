@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod accessibility;
 mod clock;
+mod companion;
 mod data_safety;
 mod native;
 mod preferences;
+mod reminders;
+mod tray;
 use catch_app::{
     view_session::{Phase, Session, UiState},
     Context, Request, Service,
@@ -216,7 +219,7 @@ fn boot(window: WebviewWindow, state: State<Runtime>) -> Result<Value, String> {
     ensure(&window, &desktop, generation)?;
     let now = clock::now();
     Ok(
-        json!({"generation":generation,"state":desktop.service.snapshot(),"ui":desktop.view.saved(),"now":now,"growth":growth_view(&desktop,now)?,"preferences":desktop.preferences,"isolated":desktop.isolated}),
+        json!({"generation":generation,"state":desktop.service.snapshot(),"ui":desktop.view.saved(),"now":now,"growth":growth_view(&desktop,now)?,"preferences":desktop.preferences,"isolated":desktop.isolated,"trayAvailable":window.app_handle().tray_by_id("catch").is_some()}),
     )
 }
 #[tauri::command]
@@ -247,6 +250,7 @@ fn execute(
     // Only independently initiated changes need a separate state event.
     drop(desktop);
     native::redraw(&app);
+    companion::publish(&app);
     Ok(reply)
 }
 #[tauri::command]
@@ -606,6 +610,7 @@ fn emit_state(app: &AppHandle) {
     if let Ok(desktop) = app.state::<Runtime>().lock() {
         let _ = app.emit_to("main", "catch:state", desktop.service.snapshot());
     }
+    companion::publish(app);
 }
 pub(crate) fn presentation(
     app: &AppHandle,
@@ -682,6 +687,11 @@ pub(crate) fn request_exit(app: &AppHandle, confirm: bool) -> Result<(), String>
     Ok(())
 }
 pub(crate) fn expand(app: &AppHandle) {
+    // Destroyed WebViews can remain registered briefly after their owner closes.
+    if companion::is_open(app) {
+        let _ = app.emit_to("companion", "catch:companion-request-expand", ());
+        return;
+    }
     let (generation, preferences) = {
         let state = app.state::<Runtime>();
         let Ok(mut desktop) = state.lock() else {
@@ -816,7 +826,7 @@ fn diagnostics(app: &AppHandle) {
 }
 fn main() {
     let app=tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app,_,_|expand(app)))
-        .invoke_handler(tauri::generate_handler![boot,execute,stash_ui,view_painted,collapse,save_preferences,report_layout,pick_resources,classify_resource,open_resource,quit,data_safety::backup_status,data_safety::create_backup,data_safety::export_backup,data_safety::restore_backup,data_safety::open_data_directory])
+        .invoke_handler(tauri::generate_handler![boot,execute,stash_ui,view_painted,collapse,save_preferences,report_layout,pick_resources,classify_resource,open_resource,quit,data_safety::backup_status,data_safety::create_backup,data_safety::export_backup,data_safety::restore_backup,data_safety::open_data_directory,reminders::reminder_state,reminders::reminder_settings,reminders::reminder_action,companion::companion_load,companion::companion_save,companion::companion_boot,companion::companion_action,companion::companion_ready,companion::companion_close,companion::companion_open_main,companion::companion_move,companion::companion_quit,companion::companion_convert])
         .setup(|app|{
             let directory=std::env::var_os("CATCH_DATA_DIR").map(PathBuf::from).unwrap_or(app.path().app_data_dir()?);std::fs::create_dir_all(&directory)?;let directory=std::fs::canonicalize(directory)?;
             if directory.file_name().is_some_and(|name|name.to_string_lossy().eq_ignore_ascii_case("float-todo")){return Err("请使用 Catch 的独立数据目录".into());}
@@ -825,7 +835,11 @@ fn main() {
             let view=Session::open(disk.clone()).map_err(std::io::Error::other)?;let preferences=preferences::load(disk.as_ref()).map_err(std::io::Error::other)?;
             let isolated=std::env::var_os("CATCH_DATA_DIR").is_some();
             app.manage(Mutex::new(Desktop{directory,maintenance:false,service,view,disk,preferences,hwnd:0,day,_lock:lock,isolated,layout:Value::Null,minimum_size:None}));
-            native::install(app.handle()).map_err(std::io::Error::other)?;expand(app.handle());
+            reminders::install(app.handle()).map_err(std::io::Error::other)?;
+            companion::install(app.handle()).map_err(std::io::Error::other)?;
+            if let Err(error)=tray::install(app.handle()){report(app.handle(),format!("系统托盘未就绪：{error}"));}
+            native::install(app.handle()).map_err(std::io::Error::other)?;
+            if let Some(mode)=companion::acceptance_mode(){companion::open(app.handle(),&mode);}else{expand(app.handle());}
             let handle=app.handle().clone();std::thread::spawn(move||{let mut ticks=0;while !EXITING.load(Ordering::SeqCst){std::thread::sleep(Duration::from_secs(1));if EXITING.load(Ordering::SeqCst){break;}ticks+=1;let now=clock::now();let day=clock::day(now);
                 let result=(||->Result<Value,String>{let state=handle.state::<Runtime>();let mut desktop=state.lock().map_err(|_|"状态锁失败")?;
                     if desktop.maintenance{return Err("恢复尚未完成，已停止后台写入，请重启".into());}let mut publish=false;
@@ -834,10 +848,12 @@ fn main() {
                     // so publish them. Paused/idle profiles need no checkpoint
                     // or periodic full snapshot.
                     if ticks%30==0 && desktop.service.display_status()==Some(catch_core::tracking::Status::Running){desktop.service.checkpoint(now).map_err(|error|error.message)?;publish=true;}
-                    let(start,end)=clock::bounds(&day)?;let celebrate=desktop.service.observe_growth(DayBounds{day:&day,start,end},now).map_err(|error|error.message)?;
+                    let(start,end)=clock::bounds(&day)?;let celebrate=if companion::growth_enabled(&handle){desktop.service.observe_growth(DayBounds{day:&day,start,end},now).map_err(|error|error.message)?}else{false};
                     if publish || celebrate{let _=handle.emit_to("main","catch:state",desktop.service.snapshot());}
                     Ok(json!({"now":now,"growth":growth_view(&desktop,now)?,"celebrate":celebrate}))})();
                 match result{Ok(tick)=>{let _=handle.emit_to("main","catch:tick",tick);},Err(error)=>{emit_state(&handle);report(&handle,error);}}
+                if let Err(error)=reminders::tick(&handle){report(&handle,error);}
+                companion::tick(&handle);
                 native::redraw(&handle);
             }});Ok(())
         }).build(tauri::generate_context!()).unwrap_or_else(|error| {rfd::MessageDialog::new().set_title("Catch 数据未打开").set_description(format!("{error}\n已停止写入，请保留数据目录与备份。Git回退不能替代数据恢复。")).set_level(rfd::MessageLevel::Error).show();std::process::exit(1)});

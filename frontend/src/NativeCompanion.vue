@@ -38,6 +38,11 @@ let stops: (() => void)[] = [];
 let seenMode = '';
 let moving = Promise.resolve();
 let dragging = false;
+function viewport() {
+  const scale = (boot.value?.uiScale || 100) / 100;
+  document.body.style.setProperty('--native-width', `${window.innerWidth / scale}px`);
+  document.body.style.setProperty('--native-height', `${window.innerHeight / scale}px`);
+}
 const foregroundMatter = computed(() =>
   foreground(
     (boot.value?.state.tracking.activities || []).filter((m) => m.status !== 'completed'),
@@ -132,6 +137,7 @@ async function apply(value: Boot) {
   boot.value = value;
   now.value = value.now;
   document.body.style.zoom = String(value.uiScale / 100);
+  viewport();
   if (value.mode !== seenMode) {
     seenMode = value.mode;
     await nextTick();
@@ -141,6 +147,7 @@ async function apply(value: Boot) {
   }
 }
 onMounted(async () => {
+  window.addEventListener('resize', viewport);
   try {
     stops.push(await listen<Boot>('catch:companion-state', (event) => void apply(event.payload)));
     stops.push(
@@ -169,7 +176,10 @@ onMounted(async () => {
     localError.value = String(e);
   }
 });
-onBeforeUnmount(() => stops.forEach((stop) => stop()));
+onBeforeUnmount(() => {
+  stops.forEach((stop) => stop());
+  window.removeEventListener('resize', viewport);
+});
 </script>
 <template>
   <main v-if="boot" class="native-companion" :class="`native-${boot.edge}`">
@@ -216,9 +226,17 @@ body,
 }
 .native-companion {
   position: absolute;
-  inset: 8px;
+  left: 8px;
+  top: 8px;
+  width: calc(var(--native-width) - 16px);
+  height: calc(var(--native-height) - 16px);
+  --companion-height: calc(var(--native-height) - 100px);
   display: flex;
+  align-items: flex-start;
   pointer-events: none;
+}
+.native-companion .companion-panel {
+  width: min(296px, calc(var(--native-width) - 16px));
 }
 .native-companion > .compact-companion {
   pointer-events: auto;

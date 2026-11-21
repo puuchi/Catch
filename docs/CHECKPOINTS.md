@@ -55,3 +55,20 @@ R06/R21及提醒/收集/陪伴侧文件引擎已冻结，独立暂存候选183�
 ## checkpoint/batch-10 — 连续性/陪伴前端
 
 生产Vue第二代分支与统一浮窗组件已接，独立候选88项前端、15项站点、类型/双入口构建/站点构建/格式通过。产品原生仍generation1，新功能由下一批激活并实测；用户验收待进行。字段与回退见BATCH_13_FRONTEND_CHECKPOINT.md，提醒Browser mock见BATCH_11。
+
+## 检查点完整提交索引
+
+`checkpoint/batch-11` 启用第二代原生产品入口；其验证、格式与回退条件见 BATCH_14_NATIVE_CHECKPOINT.md。核心185通过/4默认忽略，原生29、前端88、站点15通过；两套Rust严格Clippy与前端类型/格式通过。Windows实际操作与系统限制单列于 COMPANION_NATIVE_VALIDATION.md，用户验收待统一进行。数据从generation1完整备份后升级为generation2；回退必须退出程序并恢复整套旧版兼容数据，不能混搭 `.bak` 或只回退Git。
+
+| 检查点 | 完整提交 | 产品数据门禁 |
+| --- | --- | --- |
+| `checkpoint/batch-01` | `f46aa4b9cc689074498e68109b6dd7ddc76b654d` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-02` | `1b680efe15baf1e003b3d95324b6f9fee833086a` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-03` | `a4ebd16350809a19757a3127b225996c08160b81` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-04` | `be390bf8536175da91a247e98a7643a065d545e4` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-05` | `dd17088c426e524c204ba1bbc100fef70be7db5e` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-06` | `81871dd8559d7fc84579e7c95ad895a1d11f9828` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-07` | `1179482c3e29df976a2abca404cfd245c3f90966` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-08` | `c63e9016d08e4ba80dd94e88f7eb35c73f720c3a` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-09` | `79a5727bba707d671bf8bc77640403302971feb6` | generation1；显式测试helper另见对应批次 |
+| `checkpoint/batch-10` | `228c97207e1ea994b095b7ec4dfd1d72e780d54c` | generation1；显式测试helper另见对应批次 |
