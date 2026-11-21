@@ -35,6 +35,126 @@ fn json(files: &profile::Files, name: &str) -> Value {
 }
 
 #[test]
+fn generation2_context_uses_last_actual_progress_and_scoped_drafts_including_explicit_empty() {
+    let mut original = fixture();
+    let mut activities = json(&original, "activity-log.json");
+    let rows = activities["activities"].as_array_mut().unwrap();
+    let a = rows
+        .iter_mut()
+        .find(|matter| matter["id"] == "matter-a")
+        .unwrap();
+    a["sessions"].as_array_mut().unwrap().last_mut().unwrap()["progress"] = "".into();
+    let b = rows
+        .iter_mut()
+        .find(|matter| matter["id"] == "matter-b")
+        .unwrap();
+    b["currentWork"] = "".into();
+    original.insert(
+        "activity-log.json".into(),
+        serde_json::to_vec(&activities).unwrap(),
+    );
+    let mut ui = json(&original, "catch-ui-state.json");
+    ui["currentWorkDrafts"] =
+        serde_json::json!({"matter-d":"Draft D", "unrelated":"Must not leak"});
+    ui["progressDrafts"]["foreign:0"] = "Foreign draft".into();
+    original.insert(
+        "catch-ui-state.json".into(),
+        serde_json::to_vec(&ui).unwrap(),
+    );
+    let before = original.clone();
+    let legacy = profile::prepare(original.clone(), context()).unwrap();
+    let upgraded = profile::prepare_generation2(original.clone(), context()).unwrap();
+    assert_eq!(original, before);
+    let upgraded_activity = json(&upgraded, "activity-log.json");
+    let context_for = |id: &str| {
+        upgraded_activity["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|matter| matter["id"] == id)
+            .unwrap()["currentWork"]
+            .clone()
+    };
+    assert_eq!(context_for("matter-a"), "");
+    assert_eq!(context_for("matter-b"), "");
+    assert_eq!(context_for("matter-d"), "Draft D");
+    assert_eq!(
+        context_for("matter-running"),
+        "Synthetic unsaved working draft"
+    );
+    for old in json(&legacy, "activity-log.json")["activities"]
+        .as_array()
+        .unwrap()
+    {
+        let new = upgraded_activity["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|matter| matter["id"] == old["id"])
+            .unwrap();
+        assert_eq!(old["sessions"], new["sessions"]);
+        assert_eq!(old["segments"], new["segments"]);
+    }
+    assert_eq!(
+        json(&upgraded, "catch-ui-state.json")["currentWorkDrafts"]["matter-running"],
+        "Synthetic unsaved working draft"
+    );
+    assert!(json(&upgraded, "catch-ui-state.json")["progressDrafts"]
+        .get("matter-running:0")
+        .is_none());
+    assert_eq!(
+        json(&upgraded, "catch-ui-state.json")["progressDrafts"]["foreign:0"],
+        "Foreign draft"
+    );
+    assert_eq!(
+        profile::prepare_generation2(upgraded.clone(), context()).unwrap(),
+        upgraded
+    );
+}
+
+#[test]
+fn generation2_context_drafts_clear_without_crossing_matters_and_old_drafts_never_replay() {
+    let mut files = fixture();
+    let mut ui = json(&files, "catch-ui-state.json");
+    ui["currentWorkDrafts"] = serde_json::json!({"matter-running":""});
+    files.insert(
+        "catch-ui-state.json".into(),
+        serde_json::to_vec(&ui).unwrap(),
+    );
+    let mut upgraded = profile::prepare_generation2(files, context()).unwrap();
+    let mut activity = json(&upgraded, "activity-log.json");
+    let running = activity["activities"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|matter| matter["id"] == "matter-running")
+        .unwrap();
+    assert_eq!(running["currentWork"], "");
+    running["currentWork"] = "Saved after upgrade".into();
+    upgraded.insert(
+        "activity-log.json".into(),
+        serde_json::to_vec(&activity).unwrap(),
+    );
+    let reopened = profile::prepare_generation2(upgraded.clone(), context()).unwrap();
+    assert_eq!(reopened, upgraded);
+    for invalid in [
+        serde_json::json!(false),
+        serde_json::json!("x".repeat(2001)),
+    ] {
+        let mut files = fixture();
+        let mut ui = json(&files, "catch-ui-state.json");
+        ui["currentWorkDrafts"] = serde_json::json!({"matter-running":invalid});
+        files.insert(
+            "catch-ui-state.json".into(),
+            serde_json::to_vec(&ui).unwrap(),
+        );
+        let before = files.clone();
+        assert!(profile::prepare_generation2(files.clone(), context()).is_err());
+        assert_eq!(files, before);
+    }
+}
+
+#[test]
 fn generation2_empty_profile_materializes_every_barrier_and_is_repeatable() {
     let prepared = profile::prepare_generation2(Default::default(), context()).unwrap();
     assert_eq!(json(&prepared, "activity-log.json")["version"], 3);
@@ -65,7 +185,61 @@ fn generation2_upgrade_preserves_recovered_v3_data_and_original_bytes() {
                 let mut new = json(&upgraded, name);
                 old.as_object_mut().unwrap().remove("version");
                 new.as_object_mut().unwrap().remove("version");
+                if name == "activity-log.json" {
+                    assert_eq!(new["resourceLinksVersion"], 1);
+                    new.as_object_mut().unwrap().remove("resourceLinksVersion");
+                    let todos: catch_core::todos::Document = serde_json::from_value(serde_json::json!({
+                        "todos": json(&legacy, "todos.json"), "archive": json(&legacy, "archive.json"), "revision":0
+                    })).unwrap();
+                    for (previous, updated) in old["activities"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .zip(new["activities"].as_array().unwrap())
+                    {
+                        let previous: tracking::Matter =
+                            serde_json::from_value(previous.clone()).unwrap();
+                        let updated: tracking::Matter =
+                            serde_json::from_value(updated.clone()).unwrap();
+                        let before = catch_core::resources::effective(&previous, &todos)
+                            .into_iter()
+                            .map(|row| row.resource)
+                            .collect::<Vec<_>>();
+                        let after = catch_core::resources::effective(&updated, &todos)
+                            .into_iter()
+                            .map(|row| row.resource)
+                            .collect::<Vec<_>>();
+                        assert_eq!(before, after);
+                    }
+                    for matter in old["activities"].as_array_mut().unwrap() {
+                        matter.as_object_mut().unwrap().remove("resources");
+                    }
+                    for matter in new["activities"].as_array_mut().unwrap() {
+                        matter.as_object_mut().unwrap().remove("currentWork");
+                        matter.as_object_mut().unwrap().remove("resources");
+                    }
+                    for entry in new["trash"].as_array_mut().unwrap() {
+                        entry["activity"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("currentWork");
+                    }
+                }
                 assert_eq!(old, new, "{name}");
+            }
+            "catch-ui-state.json" => {
+                let mut updated = json(&upgraded, name);
+                assert_eq!(
+                    updated["currentWorkDrafts"]["matter-running"],
+                    "Synthetic unsaved working draft"
+                );
+                updated.as_object_mut().unwrap().remove("currentWorkDrafts");
+                let mut old = json(&legacy, name);
+                old["progressDrafts"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("matter-running:0");
+                assert_eq!(old, updated);
             }
             _ => assert_eq!(bytes, &upgraded[name], "{name}"),
         }
@@ -106,6 +280,39 @@ fn generation2_incomplete_or_mismatched_barriers_are_rejected() {
             "mismatch {name}"
         );
     }
+}
+
+#[test]
+fn generation_one_rejects_generation_two_sidecars_and_precise_deadlines() {
+    for name in ["catch-companion.json", "catch-reminders.json"] {
+        let mut files = fixture();
+        files.insert(name.into(), br#"{"version":1}"#.to_vec());
+        assert!(profile::preflight(&files).is_err());
+        for invalid in [br#"{"version":2}"#.as_slice(), b"broken".as_slice()] {
+            files.insert(name.into(), invalid.to_vec());
+            assert!(profile::preflight_generation2(&files).is_err());
+        }
+    }
+    for name in ["todos.json", "archive.json"] {
+        let mut files = fixture();
+        let mut todos = json(&files, name);
+        todos[0]["deadline"] = "2026-11-21T10:30:00+08:00".into();
+        files.insert(name.into(), serde_json::to_vec(&todos).unwrap());
+        assert!(profile::preflight(&files).is_err());
+        assert!(profile::preflight_generation2(&files).is_ok());
+    }
+    let mut files = fixture();
+    let mut rules = json(&files, "catch-recurrences.json");
+    rules["templates"][0]["fields"]["deadline"] = "2026-11-21T10:30:00+08:00".into();
+    files.insert("catch-recurrences.json".into(), serde_json::to_vec(&rules).unwrap());
+    assert!(profile::preflight(&files).is_err());
+    assert!(profile::preflight_generation2(&files).is_ok());
+    let mut files = fixture();
+    files.insert(
+        "catch-finish-pending.json".into(),
+        br#"{"version":3,"resourcesTransaction":{"version":1,"changes":[]}}"#.to_vec(),
+    );
+    assert!(profile::preflight_generation2(&files).is_err());
 }
 
 #[test]

@@ -6,6 +6,7 @@ mod disk;
 pub mod finish;
 mod growth;
 pub mod legacy;
+pub mod resources;
 mod schedule;
 mod todos;
 mod tracking;

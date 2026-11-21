@@ -1,5 +1,6 @@
 //! Serialized application boundary. The desktop owns this service behind one
 //! mutex; renderer lifetime never owns tracking or persistence.
+pub mod companion_data;
 use catch_core::{growth, recurrence, resources, todos, tracking};
 use catch_storage::{Disk, GrowthStore, TodosStore, TrackingStore};
 use serde::{Deserialize, Serialize};
@@ -7,7 +8,9 @@ use std::{cell::RefCell, sync::Arc};
 mod effort;
 mod finish;
 pub mod profile;
+pub mod reminders;
 mod replay;
+mod resource_service;
 pub mod view_session;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,6 +122,7 @@ pub struct Context<'a> {
     pub new_id: &'a str,
 }
 pub struct Service {
+    disk: Arc<dyn Disk>,
     receipts: catch_storage::finish::ReceiptStore,
     tracking: TrackingStore,
     todos: TodosStore,
@@ -150,6 +154,7 @@ impl Service {
             .refresh_recurrences(context.local_day)
             .map_err(Error::storage)?;
         Ok(Self {
+            disk,
             receipts,
             tracking,
             todos,
@@ -226,49 +231,7 @@ impl Service {
                     .map_err(Error::storage)?;
             }
             UserCommand::Resources(command) => {
-                let current = self.resources(command.owner())?;
-                let next = command
-                    .apply(current, context.new_id)
-                    .map_err(Error::validation)?;
-                match command.owner() {
-                    resources::Owner::Matter { id } => {
-                        if request.expected_revision != self.tracking.snapshot().revision {
-                            return Err(Error::conflict("事项已变化，请核对后重试"));
-                        }
-                        self.tracking
-                            .command(
-                                &tracking::Command::SetResources {
-                                    id: id.clone(),
-                                    resources: next,
-                                },
-                                request.expected_revision,
-                                tracking::Context {
-                                    now: context.now,
-                                    new_id: context.new_id,
-                                },
-                            )
-                            .map_err(Error::storage)?;
-                    }
-                    resources::Owner::Todo { id } => {
-                        if request.expected_revision != self.todos.snapshot().revision {
-                            return Err(Error::conflict("待办已变化，请核对后重试"));
-                        }
-                        self.todos
-                            .command(
-                                &todos::Command::SetResources {
-                                    id: id.clone(),
-                                    resources: next,
-                                },
-                                request.expected_revision,
-                                todos::Context {
-                                    now: context.now,
-                                    local_day: context.local_day,
-                                    new_id: context.new_id,
-                                },
-                            )
-                            .map_err(Error::storage)?;
-                    }
-                }
+                self.resource_command(&command, request.expected_revision, context)?;
             }
             UserCommand::Growth(command) => {
                 if request.expected_revision != self.growth.snapshot().revision {
@@ -319,7 +282,7 @@ impl Service {
                         .find(|todo| todo.id == *todo_id && !todo.done && todo.deleted_at.is_none())
                         .ok_or_else(|| Error::validation("待办已完成或已删除"))?;
                     *name = todo.text.clone();
-                    *resources = todo.resources.clone();
+                    *resources = if self.tracking.snapshot().version >= 3 { vec![] } else { todo.resources.clone() };
                 }
                 let clock = tracking::Context {
                     now: context.now,
@@ -363,6 +326,11 @@ impl Service {
                     .recurrences()
                     .after_todo_change(self.todos.snapshot(), &candidate, context.local_day)
                     .map_err(Error::validation)?;
+                if self.preserve_removed_todo_resources(&candidate, context)? {
+                    let result = self.snapshot();
+                    self.cache.record(request.request_id, fingerprint, &result);
+                    return Ok(result);
+                }
                 self.todos
                     .command(
                         &command,
@@ -425,7 +393,13 @@ impl Service {
                     .map(|row| row.resources.as_slice())
                     .ok_or_else(|| Error::validation("待办已不存在或已删除"))?
             }
-            _ => self.resources(owner)?,
+            resources::Owner::Matter { id } => {
+                let snapshot = self.tracking.snapshot();
+                snapshot.activities.iter().chain(snapshot.trash.iter().map(|entry| &entry.activity))
+                    .find(|row| row.id == *id)
+                    .map(|row| row.resources.as_slice())
+                    .ok_or_else(|| Error::validation("事项已不存在"))?
+            }
         };
         let resource = records
             .iter()

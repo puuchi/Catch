@@ -104,7 +104,7 @@ impl Resource {
     pub fn relocated(&self, target: &str) -> Result<Self> {
         Self::new(&self.id, self.kind, target, Some(&self.title))
     }
-    pub(crate) fn identity(&self) -> String {
+    pub fn identity(&self) -> String {
         if self.kind == Kind::Web {
             Url::parse(&self.target)
                 .map(|url| url.to_string())
@@ -145,8 +145,16 @@ fn validate_web_input(input: &str) -> Result<()> {
     Ok(())
 }
 pub fn validate_list(resources: &[Resource]) -> Result<()> {
-    if resources.len() > 32 {
-        return Err("每项最多关联 32 份资料".into());
+    validate_with_limit(resources, 32)
+}
+pub fn validate_retained_list(resources: &[Resource]) -> Result<()> {
+    validate_with_limit(resources, 64)
+}
+fn validate_with_limit(resources: &[Resource], limit: usize) -> Result<()> {
+    if resources.len() > limit {
+        return Err(format!(
+            "每项最多保留 {limit} 份资料，已停止操作并保留全部原件"
+        ));
     }
     let mut ids = HashSet::new();
     let mut targets = HashSet::new();
@@ -182,7 +190,7 @@ pub fn normalize_input_list(resources: &[Resource], current: &[Resource]) -> Res
     validate_list(&next)?;
     Ok(next)
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Owner {
     Todo { id: String },
@@ -203,6 +211,16 @@ pub enum Command {
         #[serde(default)]
         title: Option<String>,
     },
+    AttachLocal {
+        owner: Owner,
+        kind: Kind,
+        target: String,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    DetachTodo {
+        owner: Owner,
+    },
     Remove {
         owner: Owner,
         resource_id: String,
@@ -219,6 +237,8 @@ impl Command {
     pub fn owner(&self) -> &Owner {
         match self {
             Self::Attach { owner, .. }
+            | Self::AttachLocal { owner, .. }
+            | Self::DetachTodo { owner }
             | Self::Remove { owner, .. }
             | Self::Relocate { owner, .. } => owner,
         }
@@ -231,7 +251,14 @@ impl Command {
                 target,
                 title,
                 ..
+            }
+            | Self::AttachLocal {
+                kind,
+                target,
+                title,
+                ..
             } => next.push(Resource::new(new_id, *kind, target, title.as_deref())?),
+            Self::DetachTodo { .. } => return Err("解除待办关联不是资料列表操作".into()),
             Self::Remove { resource_id, .. } => {
                 let index = next
                     .iter()
@@ -258,7 +285,110 @@ impl Command {
                 )?;
             }
         }
-        validate_list(&next)?;
+        if matches!(self, Self::Attach { .. } | Self::AttachLocal { .. }) {
+            validate_list(&next)?;
+        } else {
+            validate_retained_list(&next)?;
+        }
         Ok(next)
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OwnedResource {
+    pub owner: Owner,
+    pub resource: Resource,
+}
+
+/// Local differences are intentional; exact legacy copies are removed only by migration.
+pub fn effective(
+    matter: &crate::tracking::Matter,
+    todos: &crate::todos::Document,
+) -> Vec<OwnedResource> {
+    let local = matter.resources.iter().map(|resource| OwnedResource {
+        owner: Owner::Matter {
+            id: matter.id.clone(),
+        },
+        resource: resource.clone(),
+    });
+    let shared = todos
+        .todos
+        .iter()
+        .chain(&todos.archive)
+        .find(|todo| Some(&todo.id) == matter.todo_id.as_ref() && todo.deleted_at.is_none())
+        .into_iter()
+        .flat_map(|todo| {
+            todo.resources.iter().map(|resource| OwnedResource {
+                owner: Owner::Todo {
+                    id: todo.id.clone(),
+                },
+                resource: resource.clone(),
+            })
+        });
+    let mut seen = HashSet::new();
+    local
+        .chain(shared)
+        .filter(|row| seen.insert((row.resource.kind, row.resource.identity())))
+        .collect()
+}
+
+pub fn migrate_links(
+    document: &crate::tracking::Document,
+    todos: &crate::todos::Document,
+) -> Result<crate::tracking::Document> {
+    if document.version < 3 {
+        return Ok(document.clone());
+    }
+    if let Some(version) = document.extra.get("resourceLinksVersion") {
+        if version.as_u64() != Some(1) {
+            return Err("资料关联版本不受支持".into());
+        }
+        return Ok(document.clone());
+    }
+    let mut next = document.clone();
+    for matter in next
+        .activities
+        .iter_mut()
+        .chain(next.trash.iter_mut().map(|entry| &mut entry.activity))
+    {
+        if let Some(todo) = todos
+            .todos
+            .iter()
+            .chain(&todos.archive)
+            .find(|todo| Some(&todo.id) == matter.todo_id.as_ref() && todo.deleted_at.is_none())
+        {
+            matter
+                .resources
+                .retain(|local| !todo.resources.contains(local));
+        }
+    }
+    next.extra.insert("resourceLinksVersion".into(), 1.into());
+    next.validate()?;
+    Ok(next)
+}
+
+pub fn detach(matter: &mut crate::tracking::Matter, todos: &crate::todos::Document) -> Result<()> {
+    let mut retained: Vec<Resource> = effective(matter, todos)
+        .into_iter()
+        .map(|row| row.resource)
+        .collect();
+    let mut ids = HashSet::new();
+    for (index, resource) in retained.iter_mut().enumerate() {
+        if !ids.insert(resource.id.clone()) {
+            let base = format!("retained-{index}");
+            let mut suffix = 0;
+            loop {
+                let candidate = format!("{base}-{suffix}");
+                suffix += 1;
+                if ids.insert(candidate.clone()) {
+                    resource.id = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    validate_retained_list(&retained)?;
+    matter.resources = retained;
+    matter.todo_id = None;
+    Ok(())
 }

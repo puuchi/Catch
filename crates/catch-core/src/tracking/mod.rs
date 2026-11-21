@@ -78,6 +78,9 @@ pub struct Matter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_session_index: Option<u64>,
     pub todo_id: Option<String>,
+    /// Generation 2 working context. None is legacy; Some("") is an explicit clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_work: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<crate::resources::Resource>,
     pub created_at: String,

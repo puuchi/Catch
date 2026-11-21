@@ -70,7 +70,7 @@ pub struct TodosStore {
     pub(crate) disk: Arc<dyn Disk>,
     pub(crate) state: Document,
     pub(crate) expected: Option<Vec<u8>>,
-    expected_archive: Option<Vec<u8>>,
+    pub(crate) expected_archive: Option<Vec<u8>>,
     pub(crate) rules: recurrence::Document,
     pub(crate) expected_rules: Option<Vec<u8>>,
     pub(crate) blocked: bool,

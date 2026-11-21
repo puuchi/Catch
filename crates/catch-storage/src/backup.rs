@@ -30,6 +30,8 @@ const MANAGED: &[&str] = &[
     "catch-ui-state.json",
     "catch-preferences.json",
     "catch-profile-format.json",
+    "catch-companion.json",
+    "catch-reminders.json",
     "catch-finish-pending.json",
     "catch-archive-pending.json",
     "catch-schedule-pending.json",
@@ -681,6 +683,11 @@ fn commit_generation2_with(
     Ok(())
 }
 pub fn recover_generation2(root: &Path) -> Result<bool> {
+    if let Some(bytes) = read_optional(root, GUARD)? {
+        if crate::resources::is_pending(&bytes)? {
+            return crate::resources::recover(&FileDisk::new(root)?);
+        }
+    }
     recover_generation2_with(root, &mut || Ok(()))
 }
 fn recover_generation2_with(root: &Path, step: &mut dyn FnMut() -> Result<()>) -> Result<bool> {

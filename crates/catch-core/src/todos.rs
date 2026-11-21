@@ -12,6 +12,14 @@ pub fn calendar_date(value: &str) -> Result<NaiveDate> {
     }
     Ok(date)
 }
+pub fn validate_deadline(value: &str) -> Result<()> {
+    if value.len() == 10 {
+        calendar_date(value)?;
+    } else {
+        timestamp(value).map_err(|_| "截止时间须为日期或带时区的精确时间")?;
+    }
+    Ok(())
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Todo {
@@ -60,7 +68,7 @@ impl Fields {
             return Err("备注最多 2000 个字符".into());
         }
         if let Some(day) = &self.deadline {
-            calendar_date(day)?;
+            validate_deadline(day)?;
         }
         Ok(Self {
             text: self.text.trim().into(),
@@ -129,7 +137,7 @@ pub fn validate_records(records: &[Todo]) -> Result<()> {
             return Err("待办记录无效或 ID 重复".into());
         }
         if let Some(day) = &row.deadline {
-            calendar_date(day)?;
+            validate_deadline(day)?;
         }
         if let Some(time) = &row.deleted_at {
             timestamp(time)?;

@@ -93,6 +93,7 @@ fn validate(journal: &Journal) -> Result<()> {
     Ok(())
 }
 pub fn recover(disk: &dyn Disk) -> Result<()> {
+    crate::resources::recover(disk)?;
     let Some(bytes) = disk.read(PENDING)? else {
         return Ok(());
     };

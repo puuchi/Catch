@@ -66,6 +66,12 @@ pub enum Command {
         session_id: String,
         progress: String,
     },
+    /// `set-current-work {activityId, content}` saves context without recording
+    /// an outcome. Requires activity document v3; empty content is significant.
+    SetCurrentWork {
+        activity_id: String,
+        content: String,
+    },
     NextSession {
         activity_id: String,
         session_id: String,
@@ -169,6 +175,7 @@ fn fresh(doc: &Document, id: &str, name: String, time: &str, todo_id: Option<Str
         sessions: Some(vec![]),
         next_session_index: Some(0),
         todo_id,
+        current_work: (doc.version >= 3).then(String::new),
         resources: vec![],
         created_at: time.into(),
         updated_at: time.into(),
@@ -271,7 +278,9 @@ impl Document {
                 let name = name(input)?;
                 next.pause_current(now)?;
                 let mut matter = fresh(&next, context.new_id, name, &time, todo_id.clone());
-                matter.resources = if todo_id.is_some() {
+                matter.resources = if todo_id.is_some() && next.version >= 3 {
+                    vec![]
+                } else if todo_id.is_some() {
                     // The application service replaces these with the linked
                     // todo's authoritative references, including legacy URLs.
                     crate::resources::validate_list(resources)?;
@@ -546,6 +555,24 @@ impl Document {
                     next.activities.push(matter);
                 }
             }
+            Command::SetCurrentWork {
+                activity_id,
+                content,
+            } => {
+                if next.version < 3 {
+                    return Err("当前工作内容需要先完成数据升级".into());
+                }
+                if text_length(content) > 2000 {
+                    return Err("当前工作内容最多 2000 个字符".into());
+                }
+                let index = next.index(activity_id)?;
+                let target = &mut next.activities[index];
+                if target.current_work.as_deref() == Some(content.as_str()) {
+                    return Ok(next);
+                }
+                target.current_work = Some(content.clone());
+                target.updated_at = time.clone();
+            }
             Command::SetProgress {
                 activity_id,
                 session_id,
@@ -593,6 +620,9 @@ impl Document {
                 session.progress = progress;
                 target.close(now)?;
                 target.append(&time)?;
+                if next.version >= 3 {
+                    target.current_work = Some(String::new());
+                }
                 target.updated_at = time.clone();
                 next.no_overlap(next.current().unwrap())?;
             }

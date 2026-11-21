@@ -40,7 +40,14 @@ pub(super) fn validate_intervals(
 }
 impl Matter {
     pub fn validate(&self) -> Result<()> {
-        crate::resources::validate_list(&self.resources)?;
+        crate::resources::validate_retained_list(&self.resources)?;
+        if self
+            .current_work
+            .as_ref()
+            .is_some_and(|value| text_length(value) > 2000)
+        {
+            return Err("当前工作内容最多 2000 个字符".into());
+        }
         if self.id.is_empty() {
             return Err("记录 ID 无效".into());
         }
@@ -69,6 +76,9 @@ fn validate_matters(matters: &[Matter], version: u32) -> Result<()> {
     let mut intervals = vec![];
     for matter in matters {
         matter.validate()?;
+        if version < 3 {
+            crate::resources::validate_list(&matter.resources)?;
+        }
         if !ids.insert(&matter.id) {
             return Err("存在重复记录 ID".into());
         }
@@ -134,6 +144,13 @@ impl Document {
         if ![1, 2, 3].contains(&self.version) {
             return Err("无法识别活动数据版本，请保留文件并使用兼容版本".into());
         }
+        if self
+            .extra
+            .get("resourceLinksVersion")
+            .is_some_and(|value| value.as_u64() != Some(1))
+        {
+            return Err("资料关联版本不受支持，原件已保留".into());
+        }
         if let Some(value) = &self.checkpoint_at {
             timestamp(value)?;
         }
@@ -160,7 +177,7 @@ impl Document {
                 matter.sessions = Some(vec![session.clone()]);
                 matter.segments = session.segments.clone();
             }
-            validate_matters(&[matter], 2)?;
+            validate_matters(&[matter], self.version)?;
         }
         Ok(())
     }

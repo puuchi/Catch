@@ -47,3 +47,7 @@ R01–R27 分别列出实现、自动测试、界面验证和用户验收状态�
 ## checkpoint/batch-08 — R17 / R23 / R25 / R26
 
 当前范围本地搜索、原ID定位、Ctrl+F和Esc层级、可选UI搜索现场已实现。独立候选64项前端测试与类型/生产构建通过；浏览器查询复用、来源、历史/归档/回收定位已观察。R17收集箱搜索待接入；原生搜索重建、真实IME和用户验收待进行。业务generation1；详见BATCH_09_VALIDATION.md。
+
+## checkpoint/batch-09 — 第二代业务引擎
+
+R06/R21及提醒/收集/陪伴侧文件引擎已冻结，独立暂存候选183通过/4默认忽略，严格Clippy通过。产品原生仍generation1；后续同批启用generation2。业务兼容范围、回退和未验证项详见BATCH_12_CONTINUITY_CHECKPOINT.md；原生新版未算本检查点，用户验收待进行。

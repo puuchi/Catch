@@ -195,6 +195,10 @@ fn restore_preserves_unknown_current_files_but_removes_absent_managed_files_and_
         "archive.json",
         "catch-recurrences.json",
         "catch-finish-receipts.json",
+        "catch-companion.json",
+        "catch-companion.json.bak",
+        "catch-reminders.json",
+        "catch-reminders.json.bak",
         "todos.json.bak",
         "activity-log.json.v1-backup-new.json",
     ] {
