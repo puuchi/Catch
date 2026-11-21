@@ -22,6 +22,22 @@ function key(overrides: Partial<KeyboardEvent> = {}) {
     ...overrides,
   };
 }
+test('Ctrl+F is scoped, repeats refocus the same search and never steals IME input', () => {
+  const router = createEscapeRouter();
+  let enabled = true,
+    focuses = 0;
+  const remove = router.registerFind({ active: () => enabled, focus: () => focuses++ });
+  assert.equal(router.dispatch(key({ key: 'f', ctrlKey: true })), true);
+  assert.equal(router.dispatch(key({ key: 'f', ctrlKey: true, repeat: true })), true);
+  assert.equal(focuses, 2);
+  enabled = false;
+  assert.equal(router.dispatch(key({ key: 'f', ctrlKey: true })), false);
+  enabled = true;
+  assert.equal(router.dispatch(key({ key: 'f', ctrlKey: true, isComposing: true })), false);
+  assert.equal(focuses, 2);
+  remove();
+  assert.equal(router.dispatch(key({ key: 'f', ctrlKey: true })), false);
+});
 test('one Escape closes only the most recent active layer before lower browsing layers', () => {
   const router = createEscapeRouter(),
     calls: string[] = [];

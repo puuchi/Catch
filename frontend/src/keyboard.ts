@@ -19,9 +19,17 @@ type Layer = {
 
 export function createEscapeRouter() {
   const layers: Layer[] = [];
+  const findLayers: { active(): boolean; focus(): void }[] = [];
   let composing = false;
   let compositionEnded = -Infinity;
   return {
+    registerFind(layer: { active(): boolean; focus(): void }) {
+      findLayers.push(layer);
+      return () => {
+        const index = findLayers.indexOf(layer);
+        if (index >= 0) findLayers.splice(index, 1);
+      };
+    },
     register(layer: Layer) {
       layers.push(layer);
       return () => {
@@ -41,6 +49,25 @@ export function createEscapeRouter() {
         ?.root?.();
     },
     dispatch(event: EscapeEvent, now = performance.now()) {
+      if (
+        event.key.toLowerCase() === 'f' &&
+        event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.defaultPrevented
+      ) {
+        if (event.isComposing || event.keyCode === 229 || composing || now - compositionEnded < 80)
+          return false;
+        const layer = findLayers
+          .slice()
+          .reverse()
+          .find((layer) => layer.active());
+        if (!layer) return false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        layer.focus();
+        return true;
+      }
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||

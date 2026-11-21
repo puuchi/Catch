@@ -196,6 +196,12 @@ export interface UiState {
   archiveTo?: string;
   trashFrom?: string;
   trashTo?: string;
+  search?: {
+    open: boolean;
+    scope: 'todos' | 'archive' | 'matters' | 'matterNames' | 'trash';
+    query: string;
+    includeTrash: boolean;
+  };
   statistics?: { open: boolean; from: string; to: string };
   allMattersOpen?: boolean;
   allMattersFilter?: 'all' | 'unfinished' | 'completed';

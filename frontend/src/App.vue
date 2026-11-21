@@ -33,6 +33,8 @@ import Settings from './components/Settings.vue';
 import PlantSprite from './components/PlantSprite.vue';
 import Modal from './components/Modal.vue';
 import UndoToast from './components/UndoToast.vue';
+import SearchPanel from './components/SearchPanel.vue';
+import type { SearchResult, SearchScope } from './search';
 import { human } from './display';
 import type { Owner, Page } from './models';
 import {
@@ -41,6 +43,7 @@ import {
   editingElement,
   escapeRouter,
   installKeyboardRouter,
+  visibleFocusTarget,
 } from './keyboard';
 const ready = ref(false),
   quitConfirm = ref(false);
@@ -49,6 +52,90 @@ let restorePanelFocus = () => {};
 let removeKeyboard = () => {};
 let removeBrowseLayer = () => {};
 let removePanelLayer = () => {};
+let removeFind = () => {};
+const searching = computed({
+  get: () => !!ui.search?.open,
+  set: (value) => {
+    if (ui.search) ui.search.open = value;
+    else ui.search = { open: value, scope: searchScope.value, query: '', includeTrash: false };
+  },
+});
+const searchPanel = ref<InstanceType<typeof SearchPanel>>();
+let restoreSearchFocus = () => {};
+const searchScope = computed<SearchScope>(() =>
+  ui.page === 'todos'
+    ? ui.history
+      ? 'archive'
+      : 'todos'
+    : ui.page === 'trash'
+      ? 'trash'
+      : ui.page === 'current' && ui.allMattersOpen
+        ? 'matterNames'
+        : 'matters',
+);
+watch(
+  () => [ui.page, ui.history, ui.allMattersOpen],
+  () => {
+    if (ready.value) searching.value = false;
+  },
+);
+function closeSearch() {
+  searching.value = false;
+  afterClose(restoreSearchFocus);
+}
+function openSearch() {
+  if (ui.search?.scope !== searchScope.value) {
+    ui.search = { open: false, scope: searchScope.value, query: '', includeTrash: false };
+  }
+  if (!searching.value) {
+    const active = document.activeElement as HTMLElement | null;
+    restoreSearchFocus = captureFocus(
+      visibleFocusTarget(active)
+        ? active
+        : document.querySelector<HTMLElement>('.module-tabs .selected'),
+    );
+  }
+  searching.value = true;
+  void nextTick(() => searchPanel.value?.focusQuery());
+}
+async function locateSearch(result: SearchResult) {
+  searching.value = false;
+  let selector = '';
+  if (result.source === 'todo' || result.source === 'archive') {
+    page('todos');
+    const todo = [...(state.value?.todos.todos || []), ...(state.value?.todos.archive || [])].find(
+      (todo) => todo.id === result.id,
+    );
+    ui.history = result.source === 'archive' || !!todo?.done;
+    ui.archiveFrom = ui.archiveTo = '';
+    if (!ui.expandedTodos.includes(result.id)) ui.expandedTodos.push(result.id);
+    ui.collapsedTodos = ui.collapsedTodos?.filter((id) => id !== result.id);
+    ui.expandedTodoNotes = [...new Set([...(ui.expandedTodoNotes || []), result.id])];
+    selector = `[data-resource-kind="todo"][data-resource-id="${CSS.escape(result.id)}"]`;
+  } else if (result.source === 'trash') {
+    page('trash');
+    ui.trashFilter = 'all';
+    ui.trashFrom = ui.trashTo = '';
+    selector = `[data-search-trash-id="${CSS.escape(result.id)}"]`;
+  } else if (result.matterId) {
+    page('timeline');
+    if (ui.statistics) ui.statistics.open = false;
+    ui.selectedMatterId = result.matterId;
+    ui.selectedSessionId = result.sessionId || null;
+    ui.selectedSessionDate = result.date || null;
+  }
+  await nextTick();
+  requestAnimationFrame(() => {
+    const target = selector
+      ? document.querySelector<HTMLElement>(selector)
+      : document.querySelector<HTMLElement>('.timeline-page');
+    target?.scrollIntoView({ block: 'center' });
+    target
+      ?.querySelector<HTMLButtonElement>('.history-entry-title[aria-expanded="false"]')
+      ?.click();
+    target?.querySelector<HTMLElement>('button,input')?.focus({ preventScroll: true });
+  });
+}
 function updateViewport() {
   const scale = preferences.uiScale / 100;
   document.body.style.zoom = String(scale);
@@ -165,6 +252,19 @@ async function confirmedQuit() {
 }
 onMounted(async () => {
   removeKeyboard = installKeyboardRouter();
+  removeFind = escapeRouter.registerFind({
+    active: () =>
+      ready.value &&
+      !ui.settingsOpen &&
+      !ui.growthOpen &&
+      !ui.editor &&
+      !ui.resourceDraft &&
+      !ui.repeatDraft &&
+      !document.querySelector('dialog[open],[role="menu"]') &&
+      (!editingElement(document.activeElement) ||
+        !!document.activeElement?.closest('.local-search,[aria-label="全部事项"]')),
+    focus: openSearch,
+  });
   removePanelLayer = escapeRouter.register({
     active: () => !!ui.settingsOpen || !!ui.growthOpen,
     close: () => {
@@ -255,6 +355,7 @@ onBeforeUnmount(() => {
   removeKeyboard();
   removeBrowseLayer();
   removePanelLayer();
+  removeFind();
   document.removeEventListener('pointerdown', outside);
 });
 </script>
@@ -338,7 +439,15 @@ onBeforeUnmount(() => {
   </div>
   <UndoToast />
   <main v-if="ready" class="app-content">
-    <Todos v-if="ui.page === 'todos'" /><Current v-else-if="ui.page === 'current'" /><Timeline
+    <SearchPanel
+      v-if="searching && state"
+      ref="searchPanel"
+      :snapshot="state"
+      :scope="searchScope"
+      @close="closeSearch"
+      @locate="locateSearch"
+    />
+    <Todos v-else-if="ui.page === 'todos'" /><Current v-else-if="ui.page === 'current'" /><Timeline
       v-else-if="ui.page === 'timeline'"
     /><Trash v-else />
   </main>
@@ -347,6 +456,9 @@ onBeforeUnmount(() => {
   </div>
   <footer class="app-tools">
     <div class="app-tools-left">
+      <button v-tooltip="'搜索当前列表 · Ctrl+F'" aria-label="搜索当前列表" @click="openSearch">
+        <Icon name="search" />
+      </button>
       <button
         id="btnAppearance"
         v-tooltip="'窗口设置'"
