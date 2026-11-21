@@ -32,6 +32,15 @@ const scroll = ref<HTMLElement>();
 const saveScroll = useScroll(scroll, () => 'all-matters');
 onBeforeUnmount(
   escapeRouter.register({
+    active: () => !!query.value && !selectedId.value,
+    close: () => {
+      query.value = '';
+    },
+    priority: 40,
+  }),
+);
+onBeforeUnmount(
+  escapeRouter.register({
     active: () => !!selectedId.value,
     close: () => {
       selectedId.value = null;

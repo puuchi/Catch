@@ -45,6 +45,8 @@ function harness(
     if (id === './bridge') return { host };
     if (id === './display') return { day: () => '2026-11-20', foreground: () => undefined };
     if (id === './ui-scale') return require('../src/ui-scale.ts');
+    if (id === './resource-links') return require('../src/resource-links.ts');
+    if (id === './companion-state') return { flushCompanionDraft: async () => {} };
     return require(id);
   }, exports);
   return { store: exports, collapsed: () => collapsed };

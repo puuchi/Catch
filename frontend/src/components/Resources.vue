@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { afterClose, captureFocus, escapeRouter } from '../keyboard';
 import Icon from './Icon.vue';
 import ActionMenu from './ActionMenu.vue';
+import Modal from './Modal.vue';
 import { host } from '../bridge';
-import { busy, dispatch, generation, inform, ui } from '../store';
+import { busy, dispatch, generation, inform, state, ui } from '../store';
+import { effectiveResources, linkedSource } from '../resource-links';
 import type { Owner, Resource, ResourceKind } from '../models';
 const props = withDefaults(
   defineProps<{ owner: Owner; resources?: Resource[]; readonly?: boolean; compact?: boolean }>(),
@@ -15,6 +17,13 @@ const props = withDefaults(
   },
 );
 const container = ref<HTMLElement>();
+const source = computed(() => linkedSource(state.value, props.owner));
+const rows = computed(() => effectiveResources(state.value, props.owner, props.resources));
+const onlyHere = ref(false);
+const unlinking = ref(false);
+function ownerOf(resource: Resource): Owner {
+  return rows.value.find((row) => row.resource === resource)?.owner || props.owner;
+}
 const key = computed(() => `${props.owner.kind}:${props.owner.id}`),
   expanded = computed({
     get: () => ui.expandedResources?.includes(key.value) || false,
@@ -78,9 +87,9 @@ async function pick(kind: ResourceKind, resource?: Resource) {
   adding.value = false;
   if (kind === 'web' || resource) {
     ui.resourceDraft = {
-      owner: props.owner,
+      owner: resource ? ownerOf(resource) : props.owner,
       kind,
-      mode: resource ? 'relocate' : 'attach',
+      mode: resource ? 'relocate' : source.value && onlyHere.value ? 'attach-local' : 'attach',
       id: resource?.id,
       target: resource?.target || '',
       title: resource?.title || '',
@@ -90,7 +99,11 @@ async function pick(kind: ResourceKind, resource?: Resource) {
   try {
     const paths = await host.pick(generation.value, kind);
     for (const target of paths) {
-      await dispatch('resources', 'attach', { owner: props.owner, kind, target });
+      await dispatch('resources', source.value && onlyHere.value ? 'attach-local' : 'attach', {
+        owner: props.owner,
+        kind,
+        target,
+      });
     }
     if (paths.length) expanded.value = true;
   } catch (error) {
@@ -99,7 +112,7 @@ async function pick(kind: ResourceKind, resource?: Resource) {
 }
 async function open(resource: Resource) {
   try {
-    await host.open(generation.value, props.owner, resource.id);
+    await host.open(generation.value, ownerOf(resource), resource.id);
   } catch (error) {
     inform(error);
     expanded.value = true;
@@ -115,8 +128,16 @@ async function open(resource: Resource) {
 }
 async function remove(resource: Resource) {
   try {
-    await dispatch('resources', 'remove', { owner: props.owner, resourceId: resource.id });
+    await dispatch('resources', 'remove', { owner: ownerOf(resource), resourceId: resource.id });
     menu.value = null;
+  } catch (error) {
+    inform(error);
+  }
+}
+async function detach() {
+  try {
+    await dispatch('resources', 'detach-todo', { owner: props.owner });
+    unlinking.value = false;
   } catch (error) {
     inform(error);
   }
@@ -133,11 +154,7 @@ async function remove(resource: Resource) {
     <div class="resource-heading">
       <button class="quiet-button" :aria-expanded="expanded" @click="expanded = !expanded">
         <Icon name="clip" />{{
-          resources.length
-            ? compact
-              ? `${resources.length} 份资料`
-              : `资料 ${resources.length}`
-            : '资料'
+          rows.length ? (compact ? `${rows.length} 份资料` : `资料 ${rows.length}`) : '资料'
         }}</button
       ><button
         v-if="!readonly"
@@ -149,15 +166,29 @@ async function remove(resource: Resource) {
       >
         <Icon name="plus" />
       </button>
+      <button
+        v-if="source && !readonly"
+        class="icon-button"
+        type="button"
+        aria-label="解除待办关联并保留资料"
+        v-tooltip="'解除待办关联 · 保留资料'"
+        :disabled="!!busy"
+        @click="unlinking = true"
+      >
+        <Icon name="unlink" />
+      </button>
     </div>
     <div v-if="adding && !readonly" class="resource-options">
+      <label v-if="source" class="resource-local-option"
+        ><input v-model="onlyHere" type="checkbox" />仅此事项</label
+      >
       <button @click="pick('file')">文件</button><button @click="pick('folder')">文件夹</button
       ><button @click="pick('web')">网页</button>
     </div>
-    <div v-if="expanded && resources.length" class="resource-list">
+    <div v-if="expanded && rows.length" class="resource-list">
       <div
-        v-for="resource in resources"
-        :key="resource.id"
+        v-for="{ resource, owner: resourceOwner } in rows"
+        :key="`${resourceOwner.kind}:${resourceOwner.id}:${resource.id}`"
         class="resource-row"
         :data-resource-entry="resource.id"
         @contextmenu.stop="showMenu($event, resource)"
@@ -166,7 +197,10 @@ async function remove(resource: Resource) {
         <button class="resource-open" v-tooltip="resource.target" @click="open(resource)">
           <Icon :name="resource.kind === 'web' ? 'link' : resource.kind" /><span>{{
             resource.title
-          }}</span></button
+          }}</span
+          ><small v-if="source" class="resource-source">{{
+            resourceOwner.kind === 'todo' ? '待办' : '此项'
+          }}</small></button
         ><button
           v-if="!readonly"
           class="icon-button resource-menu-button"
@@ -194,4 +228,24 @@ async function remove(resource: Resource) {
     @select="menuAction"
     @close="menu = null"
   />
+  <Modal v-if="unlinking" title="解除待办关联" @close="unlinking = false">
+    <div class="editor-body">保留此事项现有资料，后续不再同步待办资料。</div>
+    <footer class="editor-buttons">
+      <button type="button" :disabled="!!busy" @click="unlinking = false">取消</button>
+      <button type="button" :disabled="!!busy" @click="detach">解除关联</button>
+    </footer>
+  </Modal>
 </template>
+<style scoped>
+.resource-source {
+  flex: none;
+  font-size: 9px;
+  color: var(--text-muted);
+}
+.resource-local-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+}
+</style>

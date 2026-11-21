@@ -18,6 +18,7 @@ import {
   preferences,
   savingPreferences,
   togglePinned,
+  trayAvailable,
   state,
   ui,
 } from './store';
@@ -34,6 +35,9 @@ import PlantSprite from './components/PlantSprite.vue';
 import Modal from './components/Modal.vue';
 import UndoToast from './components/UndoToast.vue';
 import SearchPanel from './components/SearchPanel.vue';
+import Reminders from './components/Reminders.vue';
+import CompanionPanel from './components/CompanionPanel.vue';
+import { companionData, flushCompanionDraft } from './companion-state';
 import type { SearchResult, SearchScope } from './search';
 import { human } from './display';
 import type { Owner, Page } from './models';
@@ -47,6 +51,30 @@ import {
 } from './keyboard';
 const ready = ref(false),
   quitConfirm = ref(false);
+const breakNotice = ref<{ kind: string; id: string }>();
+const breakPrompt = computed(() => {
+  const rest = companionData.value?.breakState;
+  if (rest) return { kind: now.value >= rest.endsAt ? 'ended' : 'rest', id: rest.targetId };
+  if (breakNotice.value?.kind === 'due' && current.value?.id === breakNotice.value.id)
+    return breakNotice.value;
+  return undefined;
+});
+async function companionAction(kind: string, id: string) {
+  if (busy.value) return;
+  try {
+    await flushCompanionDraft();
+    await flushUi();
+    await host.companionAction(
+      generation.value,
+      kind,
+      id,
+      kind === 'end-break' ? companionData.value?.breakState?.startedAt : undefined,
+    );
+    breakNotice.value = undefined;
+  } catch (error) {
+    inform(error);
+  }
+}
 const growthTop = ref(0);
 let restorePanelFocus = () => {};
 let removeKeyboard = () => {};
@@ -84,6 +112,16 @@ function closeSearch() {
   afterClose(restoreSearchFocus);
 }
 function openSearch() {
+  if (searchScope.value === 'matterNames' && !searching.value) {
+    const input = document.querySelector<HTMLInputElement>(
+      '[aria-label="全部事项"] input[type="search"]',
+    );
+    if (input) {
+      input.focus();
+      input.select();
+      return;
+    }
+  }
   if (ui.search?.scope !== searchScope.value) {
     ui.search = { open: false, scope: searchScope.value, query: '', includeTrash: false };
   }
@@ -99,6 +137,27 @@ function openSearch() {
   void nextTick(() => searchPanel.value?.focusQuery());
 }
 async function locateSearch(result: SearchResult) {
+  const snapshot = state.value;
+  const exists =
+    snapshot &&
+    (result.source === 'todo' || result.source === 'archive'
+      ? [...snapshot.todos.todos, ...snapshot.todos.archive].some(
+          (todo) => todo.id === result.id && !todo.deletedAt,
+        )
+      : result.source === 'trash'
+        ? [...snapshot.todos.todos, ...snapshot.todos.archive].some(
+            (todo) => todo.id === result.id && todo.deletedAt,
+          ) || snapshot.tracking.trash.some((entry) => entry.id === result.id)
+        : snapshot.tracking.activities.some(
+            (matter) =>
+              matter.id === result.matterId &&
+              (!result.sessionId ||
+                matter.sessions.some((session) => session.id === result.sessionId)),
+          ));
+  if (!exists) {
+    inform('内容已变化，请重新搜索或选择。');
+    return;
+  }
   searching.value = false;
   let selector = '';
   if (result.source === 'todo' || result.source === 'archive') {
@@ -232,6 +291,7 @@ function toggleArchive() {
 }
 async function quit() {
   try {
+    await flushCompanionDraft();
     await flushUi();
     if (current.value) {
       quitConfirm.value = true;
@@ -244,6 +304,7 @@ async function quit() {
 }
 async function confirmedQuit() {
   try {
+    await flushCompanionDraft();
     await flushUi();
     await host.quit(generation.value);
   } catch (error) {
@@ -303,6 +364,15 @@ onMounted(async () => {
     await reportLayout();
     await host.on('catch:request-quit', () => void quit());
     await host.on('catch:request-collapse', () => void collapse());
+    await host.on<{ kind: string; id: string }>('catch:break', ({ payload }) => {
+      breakNotice.value = payload;
+    });
+    await host.on<string>('catch:companion-open', () => {
+      ui.companionPanel = 'inbox';
+    });
+    await host.on<{ kind: string; id?: string }>('catch:companion-action', async ({ payload }) => {
+      await companionAction(payload.kind, payload.id || '');
+    });
     await host.on('catch:request-layout', () => {
       updateViewport();
       positionGrowth();
@@ -406,8 +476,27 @@ onBeforeUnmount(() => {
       }}<i v-if="tab.id === 'current' && current" class="nav-dot" />
     </button>
   </nav>
+  <div v-if="breakPrompt" class="break-notice" role="status">
+    <span>{{
+      breakPrompt.kind === 'due'
+        ? '休息一下？'
+        : breakPrompt.kind === 'ended'
+          ? '休息已结束'
+          : '休息中'
+    }}</span>
+    <button
+      v-if="breakPrompt.kind === 'due'"
+      class="quiet-button"
+      @click="companionAction('break', breakPrompt.id)"
+    >
+      开始休息
+    </button>
+    <button v-else class="quiet-button" @click="companionAction('end-break', breakPrompt.id)">
+      继续原事项
+    </button>
+  </div>
   <button
-    v-if="growth"
+    v-if="growth && companionData?.variant !== 'timer'"
     class="growth-strip"
     :class="{ celebrating }"
     v-tooltip="growth.selected ? '查看今日成长' : '选择今天的植物'"
@@ -456,6 +545,12 @@ onBeforeUnmount(() => {
   </div>
   <footer class="app-tools">
     <div class="app-tools-left">
+      <Reminders
+        @open="(id) => locateSearch({ key: `todo:${id}`, source: 'todo', id, title: '', text: '' })"
+      />
+      <CompanionPanel
+        @todo="(id) => locateSearch({ key: `todo:${id}`, source: 'todo', id, title: '', text: '' })"
+      />
       <button v-tooltip="'搜索当前列表 · Ctrl+F'" aria-label="搜索当前列表" @click="openSearch">
         <Icon name="search" />
       </button>
@@ -492,7 +587,7 @@ onBeforeUnmount(() => {
     <div id="timeline-tools" class="timeline-footer-tools" aria-label="时间轴工具" />
     <span v-if="isolated" class="local-preview" v-tooltip="'使用独立预览数据，不会修改原版记录'"
       >本地预览</span
-    ><button @click="quit"><Icon name="power" />退出</button>
+    ><button v-if="!trayAvailable" @click="quit"><Icon name="power" />退出</button>
   </footer>
   <Settings v-if="ui.settingsOpen && ready" /><Editors /><ResourceDialog /><RepeatDialog />
   <Settings
@@ -511,3 +606,14 @@ onBeforeUnmount(() => {
     </footer></Modal
   >
 </template>
+<style scoped>
+.break-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--border);
+}
+</style>

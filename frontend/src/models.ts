@@ -30,6 +30,7 @@ export interface Matter {
   sessions: Session[];
   nextSessionIndex: number;
   todoId: string | null;
+  currentWork?: string;
   createdAt: string;
   updatedAt: string;
   pauseReason: string | null;
@@ -145,6 +146,16 @@ export interface EditorDraft {
   resumeToken?: string;
 }
 export interface UiState {
+  companionPanel?: 'inbox' | 'quotes' | 'settings' | null;
+  collection?: {
+    deleted: boolean;
+    query: string;
+    editingId?: string;
+    recordText: string;
+    quoteId?: string;
+    quoteText: string;
+    quoteEnabled: boolean;
+  };
   version: 1;
   page: Page;
   previousPage: Page;
@@ -162,6 +173,7 @@ export interface UiState {
   composerResources?: Resource[];
   composerExpanded: boolean;
   progressDrafts: Record<string, string>;
+  currentWorkDrafts?: Record<string, string>;
   backgroundOpen: boolean;
   editor: EditorDraft | null;
   expandedTodos: string[];
@@ -175,7 +187,7 @@ export interface UiState {
   trashFilter: 'all' | 'todo' | 'matter' | 'session';
   resourceDraft: {
     owner: Owner | { kind: 'composer' };
-    mode: 'attach' | 'relocate';
+    mode: 'attach' | 'attach-local' | 'relocate';
     id?: string;
     target: string;
     title: string;
@@ -196,17 +208,17 @@ export interface UiState {
   archiveTo?: string;
   trashFrom?: string;
   trashTo?: string;
+  statistics?: { open: boolean; from: string; to: string };
+  allMattersOpen?: boolean;
+  allMattersFilter?: 'all' | 'unfinished' | 'completed';
+  allMattersQuery?: string;
+  allMattersSelectedId?: string | null;
   search?: {
     open: boolean;
     scope: 'todos' | 'archive' | 'matters' | 'matterNames' | 'trash';
     query: string;
     includeTrash: boolean;
   };
-  statistics?: { open: boolean; from: string; to: string };
-  allMattersOpen?: boolean;
-  allMattersFilter?: 'all' | 'unfinished' | 'completed';
-  allMattersQuery?: string;
-  allMattersSelectedId?: string | null;
 }
 export interface Preferences {
   transparency: number;
@@ -214,6 +226,7 @@ export interface Preferences {
   uiScale: number;
 }
 export interface Boot {
+  trayAvailable?: boolean;
   generation: number;
   state: Snapshot;
   ui: Partial<UiState>;

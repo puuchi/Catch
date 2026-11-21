@@ -4,6 +4,7 @@ import Icon from './Icon.vue';
 import CalendarDialog from './CalendarDialog.vue';
 import { parseDate } from '../calendar';
 const value = defineModel<string>({ required: true });
+const emit = defineEmits<{ validity: [valid: boolean] }>();
 withDefaults(defineProps<{ label?: string; placeholder?: string; clearable?: boolean }>(), {
   label: '日期',
   placeholder: '选择日期',
@@ -17,17 +18,20 @@ const opened = ref(false),
 watch(value, (v) => {
   draft.value = v;
   invalid.value = false;
+  emit('validity', true);
 });
 function commit() {
   if (!draft.value || parseDate(draft.value)) {
     value.value = draft.value;
     invalid.value = false;
   } else invalid.value = true;
+  emit('validity', !invalid.value);
 }
 function typing(event: Event) {
   draft.value = (event.target as HTMLInputElement).value;
   invalid.value = false;
   if (!draft.value || parseDate(draft.value)) value.value = draft.value;
+  emit('validity', !draft.value || !!parseDate(draft.value));
 }
 function close() {
   opened.value = false;
@@ -71,6 +75,7 @@ function close() {
         value = $event;
         draft = $event;
         invalid = false;
+        emit('validity', true);
       "
       @close="close"
     />

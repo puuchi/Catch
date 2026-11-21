@@ -1,5 +1,6 @@
 import type { Snapshot } from './models';
 import { day } from './display.ts';
+import type { CollectedRecord } from './companion-state';
 
 export type SearchScope = 'todos' | 'archive' | 'matters' | 'matterNames' | 'trash';
 export type SearchSource = 'todo' | 'archive' | 'matter' | 'session' | 'trash' | 'records';
@@ -12,6 +13,27 @@ export interface SearchResult {
   matterId?: string;
   sessionId?: string;
   date?: string;
+}
+export function searchRecords(
+  records: CollectedRecord[],
+  query: string,
+  deleted = false,
+): SearchResult[] {
+  const needle = query.trim().toLocaleLowerCase();
+  return records
+    .filter(
+      (row) =>
+        (row.deletedAt !== null) === deleted && row.text.toLocaleLowerCase().includes(needle),
+    )
+    .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+    .map((row) => ({
+      key: `records:${row.id}`,
+      source: 'records' as const,
+      id: row.id,
+      title: row.text.split('\n')[0].slice(0, 80),
+      text: row.text,
+      date: day(row.createdAt),
+    }));
 }
 export function searchLocal(
   snapshot: Snapshot,

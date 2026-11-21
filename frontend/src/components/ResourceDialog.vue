@@ -55,8 +55,8 @@ async function save() {
     }
     await dispatch(
       'resources',
-      draft.mode === 'attach' ? 'attach' : 'relocate',
-      draft.mode === 'attach'
+      draft.mode,
+      draft.mode !== 'relocate'
         ? { owner: draft.owner, kind: draft.kind, target: result.target, title: result.title }
         : { owner: draft.owner, resourceId: draft.id, target: result.target, title: result.title },
     );

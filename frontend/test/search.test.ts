@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { searchLocal } from '../src/search.ts';
+import { searchLocal, searchRecords } from '../src/search.ts';
 import type { Snapshot, Todo, Matter } from '../src/models.ts';
 const todo = (id: string, extra = {}) =>
   ({ id, text: 'Same name', notes: 'Hidden NOTE', done: false, ...extra }) as Todo;
@@ -59,4 +59,40 @@ test('history result dates use the same local day as the timeline', () => {
   const local = structuredClone(snapshot);
   local.tracking.activities[0].sessions[0].startTime = new Date(2020, 0, 1, 0, 15).toISOString();
   assert.equal(searchLocal(local, 'Historical', 'matters')[0].date, '2020-01-01');
+});
+test('collected record search preserves identity, source and local date through edit, delete and restore', () => {
+  const records = [
+    {
+      id: 'a',
+      text: 'Same title\nNeedle in body',
+      createdAt: 10,
+      updatedAt: 10,
+      deletedAt: null,
+      todoId: null,
+    },
+    {
+      id: 'b',
+      text: 'Same title\nNeedle in body',
+      createdAt: 20,
+      updatedAt: 20,
+      deletedAt: 0 as number | null,
+      todoId: null,
+    },
+  ];
+  assert.deepEqual(
+    searchRecords(records, 'needle').map((row) => [row.id, row.source]),
+    [['a', 'records']],
+  );
+  assert.deepEqual(
+    searchRecords(records, 'needle', true).map((row) => row.id),
+    ['b'],
+  );
+  records[1].deletedAt = null;
+  assert.deepEqual(
+    searchRecords(records, 'needle').map((row) => row.id),
+    ['b', 'a'],
+  );
+  records[0].text = 'Changed';
+  assert.equal(searchRecords(records, 'needle').length, 1);
+  assert.equal(searchRecords(records, 'missing').length, 0);
 });

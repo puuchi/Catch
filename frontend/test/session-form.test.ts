@@ -22,13 +22,18 @@ function harness(session: Session) {
     status: session.endTime ? 'completed' : 'running',
     sessions: [session],
   } as Matter;
-  const ui = reactive({ editor: null, progressDrafts: {} as Record<string, string> });
+  const ui = reactive({
+    editor: null,
+    progressDrafts: {} as Record<string, string>,
+    currentWorkDrafts: {} as Record<string, string>,
+  });
   const calls: { type: string; payload: Record<string, unknown> }[] = [];
   const errors: unknown[] = [];
   let fail = false;
   let wait: Promise<void> | undefined;
   const store = {
     ui,
+    state: ref({ tracking: { version: 2 } }),
     busy: ref(0),
     inform: (error: unknown) => errors.push(error),
     editor: (value: unknown) => value,
@@ -125,13 +130,13 @@ test('closed sessions open directly with a detached original and cancel without 
 });
 test('running begin atomically includes even an empty progress draft, then cancel uses its token', async () => {
   const h = harness(running);
-  h.ui.progressDrafts.m = '';
+  h.ui.progressDrafts.s = '';
   assert.equal(await h.openSessionEditor(h.matter, running), true);
   assert.deepEqual(h.calls[0], {
     type: 'begin-session-edit',
     payload: { activityId: 'm', sessionId: 's', progress: '' },
   });
-  assert.equal(Object.hasOwn(h.ui.progressDrafts, 'm'), false);
+  assert.equal(Object.hasOwn(h.ui.progressDrafts, 's'), false);
   assert.equal(h.ui.editor.original.endTime, '2026-11-17T03:00:00.987Z');
   assert.equal(h.ui.editor.resumeToken, 'unique-edit-token');
   await h.closeEditor();
@@ -143,10 +148,10 @@ test('running begin atomically includes even an empty progress draft, then cance
 });
 test('begin failure informs, preserves progress draft and never opens the form', async () => {
   const h = harness(running);
-  h.ui.progressDrafts.m = '未保存';
+  h.ui.progressDrafts.s = '未保存';
   h.fail(true);
   assert.equal(await h.openSessionEditor(h.matter, running), false);
-  assert.equal(h.ui.progressDrafts.m, '未保存');
+  assert.equal(h.ui.progressDrafts.s, '未保存');
   assert.equal(h.ui.editor, null);
   assert.equal(h.errors.length, 1);
   assert.equal(h.sessionEditorBusy.value, false);
@@ -197,7 +202,7 @@ test('begin without a draft omits progress and does not remove a newer in-flight
   await h.openSessionEditor(h.matter, running);
   assert.equal(Object.hasOwn(h.calls[0].payload, 'progress'), false);
   await h.closeEditor();
-  h.ui.progressDrafts.m = '原草稿';
+  h.ui.progressDrafts.s = '原草稿';
   let release!: () => void;
   h.wait(
     new Promise<void>((resolve) => {
@@ -205,8 +210,41 @@ test('begin without a draft omits progress and does not remove a newer in-flight
     }),
   );
   const opening = h.openSessionEditor(h.matter, running);
-  h.ui.progressDrafts.m = '较新草稿';
+  h.ui.progressDrafts.s = '较新草稿';
   release();
   await opening;
-  assert.equal(h.ui.progressDrafts.m, '较新草稿');
+  assert.equal(h.ui.progressDrafts.s, '较新草稿');
+});
+
+test('generation two session edit saves scoped context without turning it or a legacy draft into history', async () => {
+  const h = harness(running);
+  h.matter.currentWork = 'Saved context';
+  h.store.state.value.tracking.version = 3;
+  h.ui.currentWorkDrafts.m = 'Unsaved context';
+  h.ui.progressDrafts.s = 'Legacy context must not become an outcome';
+  assert.equal(await h.openSessionEditor(h.matter, running), true);
+  assert.deepEqual(
+    h.calls.map((call: any) => call.type),
+    ['set-current-work', 'begin-session-edit'],
+  );
+  assert.deepEqual(h.calls[0].payload, { activityId: 'm', content: 'Unsaved context' });
+  assert.equal(Object.hasOwn(h.calls[1].payload, 'progress'), false);
+  assert.equal(h.ui.editor.progress, running.progress);
+  assert.equal(h.ui.currentWorkDrafts.m, undefined);
+  assert.equal(h.ui.progressDrafts.s, 'Legacy context must not become an outcome');
+});
+
+test('failed context save prevents pausing into the historical editor and retains explicit empty', async () => {
+  const h = harness(running);
+  h.matter.currentWork = 'Saved context';
+  h.store.state.value.tracking.version = 3;
+  h.ui.currentWorkDrafts.m = '';
+  h.fail(true);
+  assert.equal(await h.openSessionEditor(h.matter, running), false);
+  assert.deepEqual(
+    h.calls.map((call: any) => call.type),
+    ['set-current-work'],
+  );
+  assert.equal(h.ui.currentWorkDrafts.m, '');
+  assert.equal(h.ui.editor, null);
 });

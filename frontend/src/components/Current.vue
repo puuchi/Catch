@@ -42,13 +42,8 @@ const background = computed(() =>
   pausedMatters(state.value?.tracking.activities || [], current.value?.id),
 );
 const lastSession = computed(() => current.value?.sessions.at(-1));
-const lastProgress = computed(
-  () =>
-    current.value?.sessions
-      .slice()
-      .reverse()
-      .find((session) => session.progress.trim())?.progress,
-);
+const contextMode = computed(() => (state.value?.tracking.version || 0) >= 3);
+const lastProgress = computed(() => lastSession.value?.progress);
 const validation = ref('');
 const pending = ref(false);
 const locked = computed(() => pending.value || !!busy.value);
@@ -75,20 +70,29 @@ watch(
   { immediate: true },
 );
 watch(
-  () => lastSession.value?.id,
+  () => [current.value?.id, lastSession.value?.id],
   () => {
     const session = lastSession.value;
-    editingProgress.value = !!session && (session.id in ui.progressDrafts || !session.progress);
+    editingProgress.value = contextMode.value
+      ? !!current.value &&
+        (current.value.id in (ui.currentWorkDrafts || {}) || !current.value.currentWork)
+      : !!session && (session.id in ui.progressDrafts || !session.progress);
   },
   { immediate: true },
 );
 const progress = computed({
   get: () =>
-    lastSession.value
-      ? (ui.progressDrafts[lastSession.value.id] ?? lastSession.value.progress)
-      : '',
+    contextMode.value
+      ? current.value
+        ? (ui.currentWorkDrafts?.[current.value.id] ?? current.value.currentWork ?? '')
+        : ''
+      : lastSession.value
+        ? (ui.progressDrafts[lastSession.value.id] ?? lastSession.value.progress)
+        : '',
   set: (value) => {
-    if (lastSession.value) ui.progressDrafts[lastSession.value.id] = value;
+    if (contextMode.value && current.value) {
+      (ui.currentWorkDrafts ||= {})[current.value.id] = value;
+    } else if (lastSession.value) ui.progressDrafts[lastSession.value.id] = value;
   },
 });
 async function run(operation: () => Promise<void>) {
@@ -112,6 +116,11 @@ async function persistProgress() {
   const session = lastSession.value;
   if (!matter || !session || matter.status === 'completed') return;
   const saved = progress.value;
+  if (contextMode.value) {
+    await persistContext(matter, saved);
+    editingProgress.value = false;
+    return;
+  }
   if (saved !== session.progress) {
     await dispatch('tracking', 'set-progress', {
       activityId: matter.id,
@@ -121,6 +130,14 @@ async function persistProgress() {
   }
   clearDraft(session, saved);
   editingProgress.value = false;
+}
+async function persistContext(
+  matter: Matter,
+  saved = ui.currentWorkDrafts?.[matter.id] ?? matter.currentWork ?? '',
+) {
+  if (saved !== matter.currentWork)
+    await dispatch('tracking', 'set-current-work', { activityId: matter.id, content: saved });
+  if (ui.currentWorkDrafts?.[matter.id] === saved) delete ui.currentWorkDrafts[matter.id];
 }
 async function action(type: string, payload: Record<string, unknown> = {}) {
   await run(async () => {
@@ -160,8 +177,9 @@ async function start() {
   }
   await run(async () => {
     await persistProgress();
-    await dispatch('tracking', 'start', { name: ui.activityName });
-    ui.activityName = '';
+    const name = ui.activityName;
+    await dispatch('tracking', 'start', { name });
+    if (ui.activityName === name) ui.activityName = '';
   });
 }
 async function saveProgress(next = false, clickCount = 0) {
@@ -175,12 +193,30 @@ async function saveProgress(next = false, clickCount = 0) {
       return;
     }
     const saved = progress.value;
+    if (contextMode.value) await persistContext(matter, saved);
     await dispatch('tracking', 'next-session', {
       activityId: matter.id,
       sessionId: session.id,
       progress: saved,
     });
-    clearDraft(session, saved);
+    if (contextMode.value) {
+      if (ui.currentWorkDrafts?.[matter.id] === saved) delete ui.currentWorkDrafts[matter.id];
+    } else clearDraft(session, saved);
+  });
+}
+async function recordProgress() {
+  await run(async () => {
+    const matter = current.value,
+      session = lastSession.value;
+    if (!matter || !session || matter.status === 'completed') return;
+    const saved = progress.value;
+    await persistContext(matter, saved);
+    await dispatch('tracking', 'set-progress', {
+      activityId: matter.id,
+      sessionId: session.id,
+      progress: saved,
+    });
+    editingProgress.value = false;
   });
 }
 function requestEnd(matter: Matter) {
@@ -194,7 +230,8 @@ async function finish(matter: Matter, completeTodo: boolean) {
     // Finish carries the target's last draft in the same reliable operation as end/todo completion.
     if (matter.id !== current.value?.id) await persistProgress();
     const session = matter.sessions.at(-1);
-    const saved = session ? ui.progressDrafts[session.id] : undefined;
+    if (contextMode.value) await persistContext(matter);
+    const saved = !contextMode.value && session ? ui.progressDrafts[session.id] : undefined;
     const payload: Omit<FinishRequest, 'expectedTodosRevision'> = {
       activityId: matter.id,
       completeTodo,
@@ -313,30 +350,53 @@ function today() {
           <p v-if="lastProgress" class="completed-progress">
             <span class="muted small">最后进展</span>{{ lastProgress }}
           </p>
+          <p v-if="contextMode && current.currentWork" class="completed-progress">
+            <span class="muted small">工作内容参考</span>{{ current.currentWork }}
+          </p>
         </template>
-        <form v-else-if="lastSession" class="progress-form" @submit.prevent="saveProgress()">
+        <form
+          v-else-if="lastSession"
+          class="progress-form"
+          :class="{ 'context-form': contextMode }"
+          @submit.prevent="saveProgress()"
+        >
+          <span v-if="contextMode" class="context-label">当前工作内容</span>
           <input
             v-if="editingProgress"
             ref="progressInput"
             v-model="progress"
-            aria-label="本次进展"
-            placeholder="本次进展…"
+            :aria-label="contextMode ? '当前工作内容' : '本次进展'"
+            :placeholder="contextMode ? '正在做什么…' : '本次进展…'"
             maxlength="2000"
             :disabled="locked"
             @blur="blurProgress"
           />
           <template v-else>
-            <p class="progress-text">{{ lastSession.progress || '尚未填写进展' }}</p>
+            <p class="progress-text">
+              {{ progress || (contextMode ? '尚未填写工作内容' : '尚未填写进展') }}
+            </p>
             <button
               type="button"
               :disabled="locked"
-              v-tooltip="'修改本次进展'"
-              aria-label="修改本次进展"
+              v-tooltip="contextMode ? '编辑当前工作内容' : '修改本次进展'"
+              :aria-label="contextMode ? '编辑当前工作内容' : '修改本次进展'"
               @click="editProgress"
             >
               <Icon name="edit" />
             </button>
           </template>
+          <button
+            v-if="contextMode"
+            type="button"
+            class="record-progress-button"
+            :disabled="locked"
+            v-tooltip="'明确记录为本次成果'"
+            aria-label="记录本次进展"
+            @pointerdown.prevent
+            @click="recordProgress"
+          >
+            <Icon name="check" />
+          </button>
           <button
             type="button"
             class="next-session-button"
@@ -437,6 +497,14 @@ function today() {
   </section>
 </template>
 <style scoped>
+.context-form {
+  flex-wrap: wrap;
+}
+.context-label {
+  flex: 0 0 100%;
+  color: var(--text-muted);
+  font-size: 9px;
+}
 .all-matters-entry {
   display: flex;
   justify-content: flex-end;

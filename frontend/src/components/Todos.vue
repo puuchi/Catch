@@ -22,6 +22,7 @@ import {
   ui,
 } from '../store';
 import { day, visibleTodos } from '../display';
+import { deadlineDay, deadlineLabel } from '../deadline';
 import type { ResourceKind, Todo } from '../models';
 import { useScroll } from '../scroll';
 import { validateSchedule } from '../recurrence-validation';
@@ -469,7 +470,7 @@ onBeforeUnmount(() => {
             :class="{
               done: todo.done,
               urgent: todo.urgent,
-              'deadline-today': todo.deadline === day(now),
+              'deadline-today': deadlineDay(todo.deadline) === day(now),
             }"
             :data-resource-kind="'todo'"
             :data-resource-id="todo.id"
@@ -519,11 +520,10 @@ onBeforeUnmount(() => {
                     v-if="todo.deadline && !todo.done"
                     class="deadline-badge todo-deadline"
                     :class="{
-                      today: todo.deadline === day(now),
-                      overdue: todo.deadline < day(now) && !todo.done,
+                      today: deadlineDay(todo.deadline) === day(now),
+                      overdue: deadlineDay(todo.deadline) < day(now) && !todo.done,
                     }"
-                    >{{ todo.deadline.slice(5).replace('-', '月') }}日</span
-                  ><button
+                    >{{ deadlineLabel(todo.deadline) }}</span><button
                     v-if="todo.recurrence"
                     class="repeat-mark quiet-button"
                     v-tooltip="activeRepeat(todo) ? '重复规则' : '已停止重复'"

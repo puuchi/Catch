@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import type { CompanionDocument } from './companion-state';
 import type {
   Boot,
   Group,
@@ -21,7 +22,30 @@ export interface BackupStatus {
   isolated: boolean;
   latest: BackupSummary | null;
 }
+export interface Reminder {
+  todoId: string;
+  deadline: string;
+  title: string;
+  deliveredAt: number;
+  systemConfirmed: boolean;
+  notificationError: string | null;
+}
+export interface ReminderView {
+  enabled: boolean;
+  dateMinute: number;
+  pending: Reminder[];
+  error: string | null;
+  openTodoId: string | null;
+}
 export const host = {
+  companionAction: (generation: number, kind: string, id: string, startedAt?: number) =>
+    invoke('companion_action', { generation, kind, id, startedAt }),
+  companionLoad: (generation: number) =>
+    invoke<CompanionDocument>('companion_load', { generation }),
+  companionSave: (generation: number, expectedRevision: number, command: Record<string, unknown>) =>
+    invoke<CompanionDocument>('companion_save', { generation, expectedRevision, command }),
+  companionConvert: (generation: number, expectedRevision: number, id: string) =>
+    invoke<CompanionDocument>('companion_convert', { generation, expectedRevision, id }),
   layout: (generation: number, layout: Record<string, unknown>) =>
     invoke('report_layout', { generation, layout }),
   boot: () => invoke<Boot>('boot'),
@@ -58,6 +82,11 @@ export const host = {
   exportBackup: (generation: number) => invoke<string | null>('export_backup', { generation }),
   restoreBackup: (generation: number) => invoke<boolean>('restore_backup', { generation }),
   openDataDirectory: (generation: number) => invoke<void>('open_data_directory', { generation }),
+  reminderState: (generation: number) => invoke<ReminderView>('reminder_state', { generation }),
+  reminderSettings: (generation: number, dateMinute: number) =>
+    invoke<ReminderView>('reminder_settings', { generation, dateMinute }),
+  reminderAction: (generation: number, todoId: string, deadline: string, action: string) =>
+    invoke<ReminderView>('reminder_action', { generation, todoId, deadline, action }),
   quit: (generation: number) => invoke('quit', { generation }),
   minimize: () => getCurrentWindow().minimize(),
   drag: () => getCurrentWindow().startDragging(),

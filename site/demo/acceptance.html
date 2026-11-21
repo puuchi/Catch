@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Catch 隔离验收</title>
+    <style>
+      body{margin:16px;background:#eceee7;color:#25332d;font:14px 'Microsoft YaHei UI',sans-serif}
+      header{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px}label{display:flex;gap:6px;align-items:center}
+      select{font:inherit;padding:4px}iframe{border:1px solid #788476;border-radius:14px;background:#f9f8f1;display:block;max-width:100%}
+      p{font-size:12px;color:#566254}main{overflow:auto;padding-bottom:12px}
+    </style>
+  </head>
+  <body>
+    <header><strong>Catch 隔离验收</strong>
+      <label>窗口<select id="size"><option value="480x640">480 × 640</option><option value="360x560">360 × 560</option><option value="900x720">900 × 720</option></select></label>
+      <label>应用缩放<select id="scale"><option>100</option><option selected>115</option><option>130</option><option>150</option></select>%</label>
+      <label>样例<select id="scenario"><option value="">日常操作</option><option value="statistics">投入统计</option></select></label>
+    </header>
+    <p>仅合成数据；100%沿用12px正文基准。这里调整Catch应用缩放，浏览器缩放保持100%；Windows缩放由系统控制。</p>
+    <main><iframe title="Catch 生产组件隔离样例" id="preview" width="480" height="640"></iframe></main>
+    <script type="module" src="./acceptance.js"></script>
+  </body>
+</html>

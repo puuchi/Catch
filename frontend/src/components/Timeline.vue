@@ -291,6 +291,18 @@ watch(
 );
 watch(activities, () => {
   if (ui.focusedMatterId && !focused.value) clearFocus();
+  if (ui.selectedMatterId && !details.value) {
+    ui.selectedMatterId = null;
+    ui.selectedSessionId = null;
+    ui.selectedSessionDate = null;
+  } else if (
+    details.value &&
+    ui.selectedSessionId &&
+    !details.value.sessions.some((session) => session.id === ui.selectedSessionId)
+  ) {
+    ui.selectedSessionId = null;
+    ui.selectedSessionDate = null;
+  }
 });
 </script>
 <template>

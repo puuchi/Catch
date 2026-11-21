@@ -29,5 +29,12 @@ export default defineConfig({
     outDir: relative('../site/desktop-demo/'),
     emptyOutDir: true,
     copyPublicDir: false,
+    rollupOptions: {
+      input: {
+        index: relative('../site/demo/index.html'),
+        acceptance: relative('../site/demo/acceptance.html'),
+        companion: relative('../site/demo/companion.html'),
+      },
+    },
   },
 });

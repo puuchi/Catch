@@ -57,3 +57,7 @@ checkpoint/batch-05：已实现跨日期全部事项、状态筛选/名称搜索
 ## checkpoint/batch-09 — 第二代业务引擎
 
 R06/R21及提醒/收集/陪伴侧文件引擎已冻结，独立暂存候选183通过/4默认忽略，严格Clippy通过。产品原生仍generation1；后续同批启用generation2。业务兼容范围、回退和未验证项详见BATCH_12_CONTINUITY_CHECKPOINT.md；原生新版未算本检查点，用户验收待进行。
+
+## checkpoint/batch-10 — 连续性/陪伴前端
+
+生产Vue第二代分支与统一浮窗组件已接，独立候选88项前端、15项站点、类型/双入口构建/站点构建/格式通过。产品原生仍generation1，新功能由下一批激活并实测；用户验收待进行。字段与回退见BATCH_13_FRONTEND_CHECKPOINT.md，提醒Browser mock见BATCH_11。

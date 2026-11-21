@@ -1,4 +1,5 @@
 import type { Matter, Segment, Session, Todo } from './models';
+import { deadlineDay } from './deadline.ts';
 export const day = (time = Date.now()) => {
   const d = new Date(time);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -124,7 +125,7 @@ export const visibleTodos = (rows: Todo[], today: string) =>
     .filter((t) => !t.deletedAt && (!t.done || t.completedAt === today))
     .sort((a, b) => rank(a, today) - rank(b, today));
 function rank(t: Todo, today: string) {
-  return t.done ? 3 : t.urgent ? 0 : t.deadline === today ? 1 : 2;
+  return t.done ? 3 : t.urgent ? 0 : deadlineDay(t.deadline) === today ? 1 : 2;
 }
 export interface Entry {
   matter: Matter;

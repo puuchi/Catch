@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import type { Matter, Session } from './models';
 import { inputTime } from './display';
-import { busy, dispatch, editor, inform, ui } from './store';
+import { busy, dispatch, editor, inform, state, ui } from './store';
 
 // Shared by all entry points and close gestures, not just the mounted form.
 export const sessionEditorBusy = ref(false);
@@ -13,8 +13,19 @@ export async function openSessionEditor(matter: Matter, session: Session): Promi
     let resumeToken: string | undefined;
     const last = matter.sessions.at(-1)?.id === session.id;
     if (session.endTime === null || (matter.status === 'running' && last)) {
-      const hasDraft = Object.prototype.hasOwnProperty.call(ui.progressDrafts, matter.id);
-      const progress = ui.progressDrafts[matter.id];
+      const contextMode = (state.value?.tracking.version || 0) >= 3;
+      const context = ui.currentWorkDrafts?.[matter.id];
+      if (contextMode && context !== undefined) {
+        if (context !== matter.currentWork)
+          await dispatch('tracking', 'set-current-work', {
+            activityId: matter.id,
+            content: context,
+          });
+        if (ui.currentWorkDrafts?.[matter.id] === context) delete ui.currentWorkDrafts[matter.id];
+      }
+      const hasDraft =
+        !contextMode && Object.prototype.hasOwnProperty.call(ui.progressDrafts, session.id);
+      const progress = ui.progressDrafts[session.id];
       const snapshot = await dispatch('tracking', 'begin-session-edit', {
         activityId: matter.id,
         sessionId: session.id,
@@ -25,8 +36,8 @@ export async function openSessionEditor(matter: Matter, session: Session): Promi
       if (!paused?.pauseReason || !pausedSession?.endTime) throw Error('未能暂停本次投入，请重试');
       original = pausedSession;
       resumeToken = paused.pauseReason;
-      if (hasDraft && ui.progressDrafts[matter.id] === progress)
-        delete ui.progressDrafts[matter.id];
+      if (hasDraft && ui.progressDrafts[session.id] === progress)
+        delete ui.progressDrafts[session.id];
     }
     // Do not retain Vue proxies or mutate the snapshot while editing.
     const clone: Session = JSON.parse(JSON.stringify(original));

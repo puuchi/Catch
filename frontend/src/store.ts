@@ -2,6 +2,8 @@ import { reactive, ref, shallowRef, watch } from 'vue';
 import { host } from './bridge';
 import { day, foreground } from './display';
 import { DEFAULT_UI_SCALE, validateUiScale } from './ui-scale';
+import { resourceWriteOwner } from './resource-links';
+import { flushCompanionDraft } from './companion-state';
 import type {
   Boot,
   Group,
@@ -60,6 +62,7 @@ export const preferences = reactive<Preferences>({
   uiScale: DEFAULT_UI_SCALE,
 });
 export const savingPreferences = ref(false);
+export const trayAvailable = ref(false);
 let initialized = false,
   closing = false,
   saveTimer: ReturnType<typeof setTimeout> | undefined,
@@ -132,6 +135,12 @@ watch(
 );
 export async function dispatch(group: Group, type: string, payload: Record<string, unknown> = {}) {
   if (!state.value) throw Error('正在加载');
+  if (group === 'resources' && payload.owner) {
+    payload = {
+      ...payload,
+      owner: resourceWriteOwner(state.value, payload.owner as Owner, type),
+    };
+  }
   const document =
     group === 'tracking' || group === 'finish'
       ? state.value.tracking
@@ -174,6 +183,7 @@ export async function collapse() {
   clearTimeout(saveTimer);
   try {
     await savePreferences();
+    await flushCompanionDraft();
     await flushUi();
     // The browser preview keeps this view mounted when it is collapsed.
     if ((await host.collapse(generation.value, snapshotUi())) === false) closing = false;
@@ -227,6 +237,8 @@ export async function initialize() {
   );
   Object.assign(preferences, boot.preferences, { transparency: 0, uiScale });
   isolated.value = boot.isolated;
+  trayAvailable.value = !!boot.trayAvailable;
+  if (boot.trayAvailable === false) inform('系统托盘未就绪，主界面保留退出入口。');
   now.value = boot.now;
   growth.value = boot.growth;
   accept(boot.state);

@@ -125,7 +125,7 @@ onBeforeUnmount(() => unregister());
   align-items: center;
   gap: 4px;
   font-size: 10px;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 .search-results {
   overflow: auto;
@@ -146,7 +146,7 @@ onBeforeUnmount(() => unregister());
 .search-source,
 .search-empty {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 .search-preview {
   white-space: pre-wrap;
