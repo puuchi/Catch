@@ -1,6 +1,7 @@
 import { reactive, ref, shallowRef, watch } from 'vue';
 import { host } from './bridge';
 import { day, foreground } from './display';
+import { DEFAULT_UI_SCALE, validateUiScale } from './ui-scale';
 import type {
   Boot,
   Group,
@@ -53,7 +54,12 @@ export const now = ref(Date.now()),
   message = ref(''),
   celebrating = ref(false),
   isolated = ref(true);
-export const preferences = reactive<Preferences>({ transparency: 45, pinned: true });
+export const preferences = reactive<Preferences>({
+  transparency: 0,
+  pinned: true,
+  uiScale: DEFAULT_UI_SCALE,
+});
+export const savingPreferences = ref(false);
 let initialized = false,
   closing = false,
   saveTimer: ReturnType<typeof setTimeout> | undefined,
@@ -163,7 +169,7 @@ export async function dispatch(group: Group, type: string, payload: Record<strin
   }
 }
 export async function collapse() {
-  if (closing) return;
+  if (closing || savingPreferences.value) return;
   closing = true;
   clearTimeout(saveTimer);
   try {
@@ -177,10 +183,37 @@ export async function collapse() {
   }
 }
 export async function savePreferences() {
+  preferences.transparency = 0;
+  validateUiScale(preferences.uiScale);
+  await host.preferences(generation.value, { ...preferences });
+}
+export async function setUiScale(value: number) {
+  if (savingPreferences.value || closing) return;
   try {
-    await host.preferences(generation.value, { ...preferences });
+    validateUiScale(value);
+    if (value === preferences.uiScale) return;
+    savingPreferences.value = true;
+    // Keep the visible scale unchanged until its preference is safely saved.
+    await host.preferences(generation.value, { ...preferences, transparency: 0, uiScale: value });
+    preferences.uiScale = value;
   } catch (error) {
     inform(error);
+  } finally {
+    savingPreferences.value = false;
+  }
+}
+export async function togglePinned() {
+  if (savingPreferences.value || closing) return;
+  savingPreferences.value = true;
+  const previous = preferences.pinned;
+  preferences.pinned = !previous;
+  try {
+    await savePreferences();
+  } catch (error) {
+    preferences.pinned = previous;
+    inform(error);
+  } finally {
+    savingPreferences.value = false;
   }
 }
 export async function initialize() {
@@ -189,7 +222,10 @@ export async function initialize() {
   Object.assign(ui, defaults(), boot.ui, {
     composer: { ...defaults().composer, ...boot.ui.composer },
   });
-  Object.assign(preferences, boot.preferences);
+  const uiScale = validateUiScale(
+    boot.preferences.uiScale === undefined ? DEFAULT_UI_SCALE : boot.preferences.uiScale,
+  );
+  Object.assign(preferences, boot.preferences, { transparency: 0, uiScale });
   isolated.value = boot.isolated;
   now.value = boot.now;
   growth.value = boot.growth;

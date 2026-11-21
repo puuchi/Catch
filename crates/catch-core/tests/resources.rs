@@ -73,9 +73,13 @@ fn editing_a_resource_saves_its_name_and_target_together() {
         }
     }))
     .unwrap();
-    assert!(invalid
-        .apply(std::slice::from_ref(&original), "unused")
-        .is_err());
+    assert_eq!(
+        invalid
+            .apply(std::slice::from_ref(&original), "unused")
+            .unwrap()[0]
+            .title,
+        "example.com"
+    );
     let legacy: Command = serde_json::from_value(serde_json::json!({
         "type":"relocate", "payload":{
             "owner":{"kind":"todo","id":"todo"}, "resourceId":"r",
@@ -87,4 +91,72 @@ fn editing_a_resource_saves_its_name_and_target_together() {
         legacy.apply(&[original], "unused").unwrap()[0].title,
         "旧名称"
     );
+}
+
+#[test]
+fn shared_web_input_cases_match_the_frontend() {
+    let rows: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../frontend/test/fixtures/resource-validation.json"
+    ))
+    .unwrap();
+    for row in rows.as_array().unwrap() {
+        let target = row["target"].as_str().unwrap();
+        let result = Resource::new("r", Kind::Web, target, row["title"].as_str());
+        if let Some(error) = row["error"].as_str() {
+            assert_eq!(
+                result.unwrap_err(),
+                if error == "empty" {
+                    "先填写网页地址"
+                } else {
+                    "网页地址格式不正确，例如 https://example.com"
+                },
+                "{target}"
+            );
+        } else {
+            let resource = result.unwrap();
+            assert_eq!(resource.title, row["expectedTitle"].as_str().unwrap());
+            assert_eq!(resource.target, target.trim());
+        }
+    }
+}
+
+#[test]
+fn address_validation_precedes_name_and_does_not_change_legacy_read_validation() {
+    let long = "字".repeat(201);
+    assert_eq!(
+        Resource::new("r", Kind::Web, "12345", Some(&long)).unwrap_err(),
+        "网页地址格式不正确，例如 https://example.com"
+    );
+    for title in [long, "🌱".repeat(101)] {
+        assert_eq!(
+            Resource::new("r", Kind::Web, "https://example.com", Some(&title)).unwrap_err(),
+            "资料名称须为 1–200 个字符"
+        );
+    }
+    assert!(Resource::new(
+        "r",
+        Kind::Web,
+        "https://example.com",
+        Some(&"🌱".repeat(100))
+    )
+    .is_ok());
+    let legacy = Resource {
+        id: "r".into(),
+        kind: Kind::Web,
+        title: "旧地址".into(),
+        target: "https:example.com".into(),
+    };
+    assert!(legacy.validate().is_ok());
+    assert!(Resource::new("r", Kind::Web, &legacy.target, None).is_err());
+    let mut invalid_old_title = legacy;
+    invalid_old_title.title = "字".repeat(201);
+    let corrected = Command::Relocate {
+        owner: Owner::Todo { id: "todo".into() },
+        resource_id: "r".into(),
+        target: "https://example.com/new".into(),
+        title: Some("新名称".into()),
+    }
+    .apply(&[invalid_old_title], "unused")
+    .unwrap();
+    assert_eq!(corrected[0].title, "新名称");
 }

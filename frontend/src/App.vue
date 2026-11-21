@@ -16,7 +16,8 @@ import {
   message,
   now,
   preferences,
-  savePreferences,
+  savingPreferences,
+  togglePinned,
   state,
   ui,
 } from './store';
@@ -36,9 +37,16 @@ import type { Owner, Page } from './models';
 const ready = ref(false),
   quitConfirm = ref(false);
 const growthTop = ref(0);
+function updateViewport() {
+  const scale = preferences.uiScale / 100;
+  document.body.style.zoom = String(scale);
+  document.body.style.setProperty('--viewport-width', `${window.innerWidth / scale}px`);
+  document.body.style.setProperty('--viewport-height', `${window.innerHeight / scale}px`);
+}
 function positionGrowth() {
   const strip = document.querySelector('.growth-strip');
-  if (strip) growthTop.value = strip.getBoundingClientRect().bottom + 4;
+  if (strip)
+    growthTop.value = strip.getBoundingClientRect().bottom / (preferences.uiScale / 100) + 4;
 }
 function toggleGrowth() {
   positionGrowth();
@@ -78,6 +86,7 @@ async function reportLayout() {
       width: window.innerWidth,
       height: window.innerHeight,
       dpr: window.devicePixelRatio,
+      uiScale: preferences.uiScale,
       page: ui.page,
       bodyFont: getComputedStyle(document.body).fontSize,
       app: rect('#app'),
@@ -93,24 +102,20 @@ watch(
   () => [ui.page, ui.selectedMatterId, ui.settingsOpen, ui.growthOpen],
   () => void reportLayout(),
 );
+watch(
+  () => preferences.uiScale,
+  () => {
+    updateViewport();
+    positionGrowth();
+    void reportLayout();
+  },
+  { immediate: true, flush: 'sync' },
+);
 window.addEventListener('resize', () => {
+  updateViewport();
   positionGrowth();
   void reportLayout();
 });
-watch(
-  preferences,
-  (value) => {
-    document.documentElement.style.setProperty(
-      '--bg',
-      `rgba(249,248,241,${1 - value.transparency / 100})`,
-    );
-    document.documentElement.style.setProperty(
-      '--wash-opacity',
-      String((1 - value.transparency / 100) * 0.24),
-    );
-  },
-  { deep: true },
-);
 function page(value: Page) {
   ui.page = value;
   ui.settingsOpen = false;
@@ -121,10 +126,6 @@ function toggleArchive() {
   const returning = ui.page === 'todos' && ui.history;
   page('todos');
   ui.history = !returning;
-}
-async function pin() {
-  preferences.pinned = !preferences.pinned;
-  await savePreferences();
 }
 async function quit() {
   try {
@@ -161,6 +162,11 @@ onMounted(async () => {
     await reportLayout();
     await host.on('catch:request-quit', () => void quit());
     await host.on('catch:request-collapse', () => void collapse());
+    await host.on('catch:request-layout', () => {
+      updateViewport();
+      positionGrowth();
+      void reportLayout();
+    });
     await getCurrentWebview().onDragDropEvent(async (event) => {
       if (event.payload.type !== 'drop') return;
       const point = event.payload.position,
@@ -219,10 +225,11 @@ document.addEventListener('pointerdown', outside);
         class="btn-pin"
         :class="{ active: preferences.pinned }"
         :aria-pressed="preferences.pinned"
+        :disabled="savingPreferences"
         v-tooltip="'置顶'"
         aria-label="固定置顶"
         @pointerdown.stop
-        @click="pin"
+        @click="togglePinned"
       >
         <Icon name="pin" /></button
       ><button v-tooltip="'最小化'" aria-label="最小化" @pointerdown.stop @click="host.minimize()">
@@ -293,8 +300,8 @@ document.addEventListener('pointerdown', outside);
     <div class="app-tools-left">
       <button
         id="btnAppearance"
-        v-tooltip="'外观'"
-        aria-label="外观设置"
+        v-tooltip="'窗口设置'"
+        aria-label="窗口设置"
         :aria-expanded="ui.settingsOpen"
         @click="toggleAppearance"
       >

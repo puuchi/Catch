@@ -2,6 +2,7 @@
 mod accessibility;
 mod clock;
 mod native;
+mod preferences;
 use catch_app::{
     view_session::{Phase, Session, UiState},
     Context, Request, Service,
@@ -24,6 +25,10 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 static EXITING: AtomicBool = AtomicBool::new(false);
 const MIN_CONTENT_WIDTH: f64 = 260.;
+const DEFAULT_UI_SCALE: u16 = 115;
+fn valid_ui_scale(scale: u16) -> bool {
+    [100, 115, 130, 150].contains(&scale)
+}
 fn minimum_main_size(dpr: f64, scale: f64) -> Option<tauri::PhysicalSize<u32>> {
     if !dpr.is_finite()
         || !scale.is_finite()
@@ -49,6 +54,36 @@ fn framed_minimum(
         content
             .height
             .saturating_add(outer.height.saturating_sub(inner.height)),
+    )
+}
+fn scaled_minimum(dpr: f64, scale: f64, ui_scale: u16) -> Option<tauri::PhysicalSize<u32>> {
+    minimum_main_size(dpr, scale)?;
+    if !valid_ui_scale(ui_scale) {
+        return None;
+    }
+    let zoom = f64::from(ui_scale) / 100.;
+    Some(tauri::PhysicalSize::new(
+        (MIN_CONTENT_WIDTH * dpr * zoom).ceil() as u32,
+        (300. * scale * zoom).ceil() as u32,
+    ))
+}
+fn fit_minimum_to_work_area(
+    minimum: tauri::PhysicalSize<u32>,
+    inner: tauri::PhysicalSize<u32>,
+    outer: tauri::PhysicalSize<u32>,
+    work: tauri::PhysicalSize<u32>,
+) -> tauri::PhysicalSize<u32> {
+    tauri::PhysicalSize::new(
+        minimum.width.min(
+            work.width
+                .saturating_sub(outer.width.saturating_sub(inner.width))
+                .max(1),
+        ),
+        minimum.height.min(
+            work.height
+                .saturating_sub(outer.height.saturating_sub(inner.height))
+                .max(1),
+        ),
     )
 }
 // Constraints belong to an HWND, not the process: collapse destroys the WebView.
@@ -85,6 +120,11 @@ struct Desktop {
 struct Preferences {
     transparency: u8,
     pinned: bool,
+    #[serde(
+        rename = "uiScale",
+        deserialize_with = "preferences::deserialize_ui_scale"
+    )]
+    ui_scale: u16,
     width: f64,
     height: f64,
     main_position: Option<tauri::PhysicalPosition<i32>>,
@@ -93,8 +133,9 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            transparency: 45,
+            transparency: 0,
             pinned: true,
+            ui_scale: DEFAULT_UI_SCALE,
             width: 320.,
             height: 510.,
             main_position: None,
@@ -114,7 +155,10 @@ impl Preferences {
         } else {
             510.
         };
-        self.transparency = self.transparency.min(100);
+        self.transparency = 0;
+        if !valid_ui_scale(self.ui_scale) {
+            self.ui_scale = DEFAULT_UI_SCALE;
+        }
         // Positions are physical pixels. Invalid/offscreen monitor positions
         // are fitted to the current work area before showing either surface.
         self.main_position = self
@@ -292,6 +336,12 @@ fn report_layout(
     generation: u64,
     layout: Value,
 ) -> Result<(), String> {
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let outer = window.outer_size().map_err(|error| error.to_string())?;
+    let work = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .map(|monitor| monitor.work_area().size);
     let mut desktop = state.lock().map_err(|_| "状态锁失败")?;
     ensure(&window, &desktop, generation)?;
     if serde_json::to_vec(&layout)
@@ -302,14 +352,22 @@ fn report_layout(
         return Err("布局诊断过大".into());
     }
     let dpr = layout["dpr"].as_f64().ok_or("页面像素比例无效")?;
+    let ui_scale = preferences::requested_ui_scale(&layout, desktop.preferences.ui_scale)?;
+    if ui_scale != desktop.preferences.ui_scale {
+        return Err("界面大小报告已过期".into());
+    }
+    let size = scaled_minimum(
+        dpr,
+        window.scale_factor().map_err(|error| error.to_string())?,
+        ui_scale,
+    )
+    .ok_or("页面像素比例无效")?;
     let minimum = MainMinimum {
         hwnd: desktop.hwnd,
         generation,
-        size: minimum_main_size(
-            dpr,
-            window.scale_factor().map_err(|error| error.to_string())?,
-        )
-        .ok_or("页面像素比例无效")?,
+        size: work
+            .map(|work| fit_minimum_to_work_area(size, inner, outer, work))
+            .unwrap_or(size),
     };
     let recalibrate = desktop.minimum_size != Some(minimum);
     desktop.layout = layout;
@@ -322,7 +380,6 @@ fn report_layout(
         let result = (|| -> Result<(), String> {
             // Ordinary resize reports only update diagnostics. Negotiate once per
             // HWND/DPI/text scale and only correct an undersized restored window.
-            let inner = window.inner_size().map_err(|error| error.to_string())?;
             let constraint = if cfg!(target_os = "windows") {
                 // Tao omits hidden frame extents for undecorated windows. Our
                 // transparent HWND still has non-client pixels: include them in
@@ -351,6 +408,7 @@ fn report_layout(
                 window
                     .set_size(correction)
                     .map_err(|error| error.to_string())?;
+                native::fit_main(&window, None)?;
             }
             Ok(())
         })();
@@ -384,27 +442,35 @@ fn save_preferences(
     generation: u64,
     preferences: Value,
 ) -> Result<(), String> {
-    let mut desktop = state.lock().map_err(|_| "状态锁失败")?;
+    let desktop = state.lock().map_err(|_| "状态锁失败")?;
     ensure(&window, &desktop, generation)?;
-    let transparency = preferences["transparency"]
-        .as_u64()
-        .filter(|value| *value <= 100)
-        .ok_or("透明度无效")? as u8;
     let pinned = preferences["pinned"].as_bool().ok_or("置顶设置无效")?;
-    let next = Preferences {
-        transparency,
-        pinned,
-        ..desktop.preferences.clone()
-    };
-    desktop.disk.write_atomic(
-        "catch-preferences.json",
-        &serde_json::to_vec(&next).map_err(|error| error.to_string())?,
-    )?;
-    desktop.preferences = next;
+    let ui_scale = preferences::requested_ui_scale(&preferences, desktop.preferences.ui_scale)?;
+    let previous_pinned = desktop.preferences.pinned;
     drop(desktop);
     window
         .set_always_on_top(pinned)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    let result = (|| {
+        let mut desktop = state.lock().map_err(|_| "状态锁失败")?;
+        ensure(&window, &desktop, generation)?;
+        // Preserve geometry updates that may have arrived during the native call.
+        let next = Preferences {
+            transparency: 0,
+            pinned,
+            ui_scale,
+            ..desktop.preferences.clone()
+        };
+        preferences::save(desktop.disk.as_ref(), &next)?;
+        desktop.preferences = next;
+        Ok(())
+    })();
+    if result.is_err() {
+        if let Err(error) = window.set_always_on_top(previous_pinned) {
+            return Err(format!("保存窗口设置失败，恢复置顶状态失败：{error}"));
+        }
+    }
+    result
 }
 #[tauri::command]
 async fn pick_resources(
@@ -663,6 +729,14 @@ pub(crate) fn expand(app: &AppHandle) {
                             }
                         }
                     }
+                    if matches!(
+                        event,
+                        tauri::WindowEvent::Moved(_)
+                            | tauri::WindowEvent::ScaleFactorChanged { .. }
+                    ) {
+                        // A same-DPI monitor move can still change the available work area.
+                        let _ = closing.emit_to("main", "catch:request-layout", ());
+                    }
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         if !EXITING.load(Ordering::SeqCst) {
                             api.prevent_close();
@@ -713,8 +787,8 @@ fn main() {
             if directory.file_name().is_some_and(|name|name.to_string_lossy().eq_ignore_ascii_case("float-todo")){return Err("请使用 Catch 的独立数据目录".into());}
             let lock=ProfileLock::acquire(&directory).map_err(std::io::Error::other)?;let disk:Arc<dyn Disk>=Arc::new(FileDisk::new(&directory).map_err(std::io::Error::other)?);
             let now=clock::now();let day=clock::day(now);let id=uuid::Uuid::new_v4().to_string();let service=Service::open(disk.clone(),Context{now,local_day:&day,new_id:&id}).map_err(|error|std::io::Error::other(error.message))?;
-            let view=Session::open(disk.clone()).map_err(std::io::Error::other)?;let preferences:Preferences=match disk.read("catch-preferences.json").map_err(std::io::Error::other)?{Some(bytes)=>serde_json::from_slice(&bytes)?,None=>Preferences::default()};
-            let preferences=preferences.validated();let isolated=std::env::var_os("CATCH_DATA_DIR").is_some();
+            let view=Session::open(disk.clone()).map_err(std::io::Error::other)?;let preferences=preferences::load(disk.as_ref()).map_err(std::io::Error::other)?;
+            let isolated=std::env::var_os("CATCH_DATA_DIR").is_some();
             app.manage(Mutex::new(Desktop{service,view,disk,preferences,hwnd:0,day,_lock:lock,isolated,layout:Value::Null,minimum_size:None}));
             native::install(app.handle()).map_err(std::io::Error::other)?;expand(app.handle());
             let handle=app.handle().clone();std::thread::spawn(move||{let mut ticks=0;while !EXITING.load(Ordering::SeqCst){std::thread::sleep(Duration::from_secs(1));if EXITING.load(Ordering::SeqCst){break;}ticks+=1;let now=clock::now();let day=clock::day(now);
@@ -743,7 +817,37 @@ fn main() {
 
 #[cfg(test)]
 mod window_size_tests {
-    use super::{framed_minimum, minimum_main_size, MainMinimum, Preferences};
+    use super::{
+        fit_minimum_to_work_area, framed_minimum, minimum_main_size, scaled_minimum, MainMinimum,
+        Preferences,
+    };
+    #[test]
+    fn application_scale_and_work_area_are_independent_of_system_dpi() {
+        assert_eq!(
+            scaled_minimum(1., 1., 150).unwrap(),
+            tauri::PhysicalSize::new(390, 450)
+        );
+        assert_eq!(
+            scaled_minimum(2.56, 2., 150).unwrap(),
+            tauri::PhysicalSize::new(999, 900)
+        );
+        assert!(scaled_minimum(1., 1., 120).is_none());
+        let size = fit_minimum_to_work_area(
+            tauri::PhysicalSize::new(999, 900),
+            tauri::PhysicalSize::new(600, 600),
+            tauri::PhysicalSize::new(626, 615),
+            tauri::PhysicalSize::new(800, 700),
+        );
+        assert_eq!(size, tauri::PhysicalSize::new(774, 685));
+        assert_eq!(
+            framed_minimum(
+                size,
+                tauri::PhysicalSize::new(600, 600),
+                tauri::PhysicalSize::new(626, 615)
+            ),
+            tauri::PhysicalSize::new(800, 700)
+        );
+    }
     #[test]
     fn minimum_width_preserves_css_content_at_dpi_and_text_scales() {
         assert_eq!(

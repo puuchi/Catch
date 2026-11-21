@@ -135,8 +135,8 @@ onMounted(async () => {
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(274px, calc(100% - 20px));
-  max-height: calc(100% - 20px);
+  width: min(274px, calc(var(--viewport-width, 100vw) - 20px));
+  max-height: calc(var(--viewport-height, 100vh) - 20px);
   overflow: auto;
   padding: 12px;
   border: 1px solid #ccd7c2;
@@ -159,6 +159,7 @@ onMounted(async () => {
 }
 .calendar-month {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
@@ -232,6 +233,7 @@ onMounted(async () => {
 }
 .calendar-dialog footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-top: 12px;

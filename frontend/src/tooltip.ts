@@ -1,4 +1,5 @@
 import type { App, ObjectDirective } from 'vue';
+import { applicationScale } from './ui-scale';
 
 type TooltipValue = string | null | undefined;
 
@@ -42,13 +43,14 @@ export function installTooltips(app: App) {
     tooltip.showPopover();
     const anchor = element.getBoundingClientRect();
     const box = tooltip.getBoundingClientRect();
-    const margin = 8;
-    const gap = 6;
+    const scale = applicationScale();
+    const margin = 8 * scale;
+    const gap = 6 * scale;
     const below = anchor.bottom + gap;
     const top =
       below + box.height <= window.innerHeight - margin ? below : anchor.top - gap - box.height;
-    tooltip.style.left = `${Math.max(margin, Math.min(anchor.left, window.innerWidth - box.width - margin))}px`;
-    tooltip.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - box.height - margin))}px`;
+    tooltip.style.left = `${Math.max(margin, Math.min(anchor.left, window.innerWidth - box.width - margin)) / scale}px`;
+    tooltip.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - box.height - margin)) / scale}px`;
     const describedBy = element.getAttribute('aria-describedby');
     element.setAttribute('aria-describedby', [describedBy, tooltip.id].filter(Boolean).join(' '));
   }

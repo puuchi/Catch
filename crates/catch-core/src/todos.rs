@@ -211,7 +211,9 @@ impl Document {
             Command::Create(input) | Command::CreateWithResources { fields: input, .. } => {
                 let fields = input.normalized()?;
                 let resources = match command {
-                    Command::CreateWithResources { resources, .. } => resources.clone(),
+                    Command::CreateWithResources { resources, .. } => {
+                        crate::resources::normalize_input_list(resources, &[])?
+                    }
                     _ => vec![],
                 };
                 next.todos.insert(
@@ -268,12 +270,14 @@ impl Document {
                 next.todos.remove(index);
             }
             Command::SetResources { id, resources } => {
-                crate::resources::validate_list(resources)?;
                 let index = next.index(id)?;
                 if next.todos[index].deleted_at.is_some() {
                     return Err("待办已删除".into());
                 }
-                next.todos[index].resources = resources.clone();
+                next.todos[index].resources = crate::resources::normalize_input_list(
+                    resources,
+                    &next.todos[index].resources,
+                )?;
             }
             Command::Archive => {
                 next.archive = next.history();

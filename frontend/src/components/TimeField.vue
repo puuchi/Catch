@@ -204,8 +204,8 @@ onBeforeUnmount(close);
 .time-popover {
   position: fixed;
   inset: 0;
-  width: min(300px, calc(100% - 20px));
-  max-height: calc(100% - 24px);
+  width: min(300px, calc(var(--viewport-width, 100vw) - 20px));
+  max-height: calc(var(--viewport-height, 100vh) - 24px);
   margin: auto;
   padding: 12px;
   overflow: auto;

@@ -332,7 +332,7 @@ impl Document {
                 starts_on,
             } => {
                 let fields = fields.normalized()?;
-                resources::validate_list(resources)?;
+                let resources = resources::normalize_input_list(resources, &[])?;
                 let start = calendar_date(starts_on)?;
                 let next = schedule.on_or_after(start, start)?;
                 rules.templates.push(Template {
@@ -353,12 +353,12 @@ impl Document {
                 schedule,
             } => {
                 let fields = fields.normalized()?;
-                resources::validate_list(resources)?;
                 let template = rules
                     .templates
                     .iter_mut()
                     .find(|template| template.id == *id && !template.stopped)
                     .ok_or("周期规则已停止或不存在")?;
+                let resources = resources::normalize_input_list(resources, &template.resources)?;
                 template.fields = fields.clone();
                 template.resources = resources.clone();
                 template.schedule = schedule.clone();

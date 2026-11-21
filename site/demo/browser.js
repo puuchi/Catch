@@ -52,7 +52,7 @@ export const host = {
     growth: preview.growth(),
     now: preview.demo.now(),
     ui: { foregroundId: preview.demo.focusId, timelineDate: preview.demo.today },
-    preferences: { transparency: 8, pinned: true },
+    preferences: { transparency: 0, pinned: true, uiScale: 115 },
     isolated: false,
   }),
   command: async (_generation, group, command) => {

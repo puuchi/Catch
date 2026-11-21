@@ -186,6 +186,7 @@ export interface UiState {
     todoId?: string;
     templateId?: string;
     schedule: Schedule;
+    rawNumber?: string;
     startsOn: string;
   } | null;
   composerSchedule: Schedule | null;
@@ -195,6 +196,7 @@ export interface UiState {
 export interface Preferences {
   transparency: number;
   pinned: boolean;
+  uiScale: number;
 }
 export interface Boot {
   generation: number;

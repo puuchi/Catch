@@ -2,8 +2,19 @@
 import { computed, ref } from 'vue';
 import PlantSprite from './PlantSprite.vue';
 import Icon from './Icon.vue';
-import { busy, dispatch, growth, preferences, savePreferences, state, ui } from '../store';
+import {
+  busy,
+  dispatch,
+  growth,
+  preferences,
+  savingPreferences,
+  togglePinned,
+  setUiScale,
+  state,
+  ui,
+} from '../store';
 import type { Plant } from '../models';
+import { UI_SCALES } from '../ui-scale';
 withDefaults(defineProps<{ mode?: 'appearance' | 'growth' }>(), { mode: 'appearance' });
 const plants: { id: Plant; name: string }[] = [
   { id: 'tulip', name: '郁金香' },
@@ -56,25 +67,39 @@ async function setGoal(enabled = true) {
     error.value = (cause as Error).message;
   }
 }
+async function changeUiScale(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  await setUiScale(Number(select.value));
+  select.value = String(preferences.uiScale);
+}
 </script>
 <template>
   <section
     class="settings-panel"
     :class="{ 'growth-panel': mode === 'growth' }"
-    :aria-label="mode === 'growth' ? '今日植物成长' : '外观设置'"
+    :aria-label="mode === 'growth' ? '今日植物成长' : '窗口设置'"
   >
     <div v-if="mode === 'appearance'" class="settings-section">
-      <label class="settings-row" for="backgroundTransparency"
-        >背景透明度 <output>{{ preferences.transparency }}%</output></label
-      ><input
-        id="backgroundTransparency"
-        v-model.number="preferences.transparency"
-        type="range"
-        min="0"
-        max="100"
-        aria-label="背景透明度"
-        @change="savePreferences"
-      />
+      <label class="settings-row">
+        窗口置顶
+        <input
+          type="checkbox"
+          :checked="preferences.pinned"
+          :disabled="savingPreferences"
+          @change="togglePinned"
+        />
+      </label>
+      <label class="settings-row">
+        界面大小
+        <select
+          aria-label="界面大小"
+          :value="preferences.uiScale"
+          :disabled="savingPreferences"
+          @change="changeUiScale"
+        >
+          <option v-for="scale in UI_SCALES" :key="scale" :value="scale">{{ scale }}%</option>
+        </select>
+      </label>
     </div>
     <template v-if="mode === 'growth'">
       <div class="settings-row growth-panel-heading">

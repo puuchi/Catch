@@ -93,3 +93,33 @@ fn refreshing_the_current_window_can_report_painted_again() {
     assert!(session.finish_collapse(generation));
     assert!(!session.painted(generation));
 }
+
+#[test]
+fn invalid_repeat_text_is_a_durable_ui_draft_not_an_active_schedule() {
+    for mode in ["composer", "convert", "template"] {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = Arc::new(FileDisk::new(dir.path()).unwrap());
+        let mut session = Session::open(disk.clone()).unwrap();
+        let generation = session.begin_open().unwrap().unwrap();
+        assert!(session.painted(generation));
+        let draft = serde_json::json!({
+            "mode": mode,
+            "schedule": {"kind": "every", "days": 2},
+            "rawNumber": "-1.5",
+            "startsOn": "2026-11-20"
+        });
+        let state = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "repeatDraft": draft,
+            "composerSchedule": null
+        }))
+        .unwrap();
+        session.prepare_collapse(generation, state).unwrap();
+        assert!(session.finish_collapse(generation));
+        drop(session);
+        let restored = Session::open(disk).unwrap();
+        assert_eq!(restored.saved().body["repeatDraft"], draft);
+        assert!(restored.saved().body["composerSchedule"].is_null());
+        assert!(!dir.path().join("catch-recurrences.json").exists());
+    }
+}

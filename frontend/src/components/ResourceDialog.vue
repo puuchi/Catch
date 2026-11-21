@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import Modal from './Modal.vue';
-import ValidationHint from './ValidationHint.vue';
 import Icon from './Icon.vue';
 import { host } from '../bridge';
 import { attachComposerResources, busy, dispatch, generation, ui } from '../store';
+import { validateResourceInput } from '../resource-validation';
 const error = ref('');
+const errorField = ref<'target' | 'title' | null>(null);
 const modifying = computed(() => ui.resourceDraft?.mode === 'relocate');
 const targetLabel = computed(() =>
   ui.resourceDraft?.kind === 'web'
@@ -25,37 +26,28 @@ async function browse() {
     const paths = await host.pick(generation.value, draft.kind);
     if (ui.resourceDraft === draft && paths[0]) draft.target = paths[0];
   } catch (cause) {
+    errorField.value = null;
     error.value = (cause as Error).message;
   }
 }
 async function save() {
   const draft = ui.resourceDraft;
   if (!draft || busy.value) return;
-  if (modifying.value && !draft.title.trim()) {
-    error.value = '先填写资料名称';
+  const result = validateResourceInput(draft.kind, draft.target, draft.title);
+  if (!result.ok) {
+    error.value = result.message;
+    errorField.value = result.field;
     return;
   }
-  if (!draft.target.trim()) {
-    error.value = `先填写${targetLabel.value}`;
-    return;
-  }
+  errorField.value = null;
   try {
     if (draft.owner.kind === 'composer') {
-      if (!URL.canParse(draft.target.trim())) throw Error('网页地址无效');
-      const url = new URL(draft.target.trim());
-      if (
-        !['http:', 'https:'].includes(url.protocol) ||
-        !url.hostname ||
-        url.username ||
-        url.password
-      )
-        throw Error('请使用 http 或 https 网页地址');
       attachComposerResources([
         {
           id: crypto.randomUUID(),
           kind: 'web',
-          target: url.href,
-          title: draft.title.trim() || url.hostname,
+          target: result.target,
+          title: result.title,
         },
       ]);
       ui.resourceDraft = null;
@@ -65,8 +57,8 @@ async function save() {
       'resources',
       draft.mode === 'attach' ? 'attach' : 'relocate',
       draft.mode === 'attach'
-        ? { owner: draft.owner, kind: draft.kind, target: draft.target, title: draft.title || null }
-        : { owner: draft.owner, resourceId: draft.id, target: draft.target, title: draft.title },
+        ? { owner: draft.owner, kind: draft.kind, target: result.target, title: result.title }
+        : { owner: draft.owner, resourceId: draft.id, target: result.target, title: result.title },
     );
     ui.resourceDraft = null;
   } catch (cause) {
@@ -81,57 +73,62 @@ async function save() {
     @close="ui.resourceDraft = null"
     ><form novalidate @submit.prevent="save">
       <div class="editor-body">
-        <template v-if="modifying">
-          <label class="stack-field"
-            >名称
+        <label class="stack-field"
+          >{{ targetLabel }}
+          <span class="resource-target-field">
             <input
-              v-model="ui.resourceDraft.title"
-              aria-label="资料名称"
-              maxlength="200"
+              v-model="ui.resourceDraft.target"
+              :aria-label="targetLabel"
+              :aria-invalid="!!error && errorField === 'target'"
+              :aria-describedby="
+                error && errorField === 'target' ? 'resource-target-error' : undefined
+              "
+              :placeholder="ui.resourceDraft.kind === 'web' ? 'https://…' : undefined"
               autofocus
               @input="error = ''"
             />
-          </label>
-          <label class="stack-field"
-            >{{ targetLabel }}
-            <span class="resource-target-field">
-              <input
-                v-model="ui.resourceDraft.target"
-                :aria-label="targetLabel"
-                @input="error = ''"
-              />
-              <button
-                v-if="ui.resourceDraft.kind !== 'web'"
-                class="icon-button"
-                type="button"
-                v-tooltip="ui.resourceDraft.kind === 'folder' ? '选择文件夹' : '选择文件'"
-                :aria-label="ui.resourceDraft.kind === 'folder' ? '选择文件夹' : '选择文件'"
-                :disabled="!!busy"
-                @click="browse"
-              >
-                <Icon name="folder" />
-              </button>
-            </span>
-          </label>
-          <p v-if="error" role="alert" class="editor-error">{{ error }}</p>
-        </template>
-        <template v-else>
-          <div class="field-wrap">
-            <input
-              v-model="ui.resourceDraft.target"
-              aria-label="网页地址"
-              placeholder="https://…"
-              autofocus
-              @input="error = ''"
-            /><ValidationHint :message="error" @dismiss="error = ''" />
-          </div>
+            <button
+              v-if="ui.resourceDraft.kind !== 'web'"
+              class="icon-button"
+              type="button"
+              v-tooltip="ui.resourceDraft.kind === 'folder' ? '选择文件夹' : '选择文件'"
+              :aria-label="ui.resourceDraft.kind === 'folder' ? '选择文件夹' : '选择文件'"
+              :disabled="!!busy"
+              @click="browse"
+            >
+              <Icon name="folder" />
+            </button>
+          </span>
+        </label>
+        <p
+          v-if="error && errorField === 'target'"
+          id="resource-target-error"
+          role="alert"
+          class="editor-error"
+        >
+          {{ error }}
+        </p>
+        <label class="stack-field"
+          >名称（可选）
           <input
             v-model="ui.resourceDraft.title"
             aria-label="资料名称"
+            :aria-invalid="!!error && errorField === 'title'"
+            :aria-describedby="error && errorField === 'title' ? 'resource-title-error' : undefined"
             placeholder="名称（可选）"
             maxlength="200"
+            @input="error = ''"
           />
-        </template>
+        </label>
+        <p
+          v-if="error && errorField === 'title'"
+          id="resource-title-error"
+          role="alert"
+          class="editor-error"
+        >
+          {{ error }}
+        </p>
+        <p v-if="error && !errorField" role="alert" class="editor-error">{{ error }}</p>
       </div>
       <footer class="editor-buttons" :class="{ 'resource-editor-buttons': modifying }">
         <button v-if="!modifying" type="button" @click="ui.resourceDraft = null">取消</button

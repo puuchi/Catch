@@ -271,7 +271,14 @@ impl Document {
                 let name = name(input)?;
                 next.pause_current(now)?;
                 let mut matter = fresh(&next, context.new_id, name, &time, todo_id.clone());
-                matter.resources = resources.clone();
+                matter.resources = if todo_id.is_some() {
+                    // The application service replaces these with the linked
+                    // todo's authoritative references, including legacy URLs.
+                    crate::resources::validate_list(resources)?;
+                    resources.clone()
+                } else {
+                    crate::resources::normalize_input_list(resources, &[])?
+                };
                 matter.append(&time)?;
                 next.no_overlap(&matter)?;
                 next.activities.push(matter);
@@ -823,9 +830,11 @@ impl Document {
                 next.trash.remove(index);
             }
             Command::SetResources { id, resources } => {
-                crate::resources::validate_list(resources)?;
                 let index = next.index(id)?;
-                next.activities[index].resources = resources.clone();
+                next.activities[index].resources = crate::resources::normalize_input_list(
+                    resources,
+                    &next.activities[index].resources,
+                )?;
                 next.activities[index].updated_at = time.clone();
             }
             Command::MergeSessions {

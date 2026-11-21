@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import Icon from './Icon.vue';
+import { applicationScale } from '../ui-scale';
 
 const props = defineProps<{
   items: { id: string; label: string; icon: string; disabled?: boolean; danger?: boolean }[];
@@ -11,7 +12,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [id: string]; close: [] }>();
 const menu = ref<HTMLElement>();
-const position = ref({ left: `${props.x}px`, top: `${props.y}px` });
+const position = ref({
+  left: `${props.x / applicationScale()}px`,
+  top: `${props.y / applicationScale()}px`,
+});
 
 function close(restoreFocus = false) {
   if (restoreFocus && props.trigger?.isConnected) props.trigger.focus({ preventScroll: true });
@@ -55,9 +59,11 @@ onMounted(async () => {
   await nextTick();
   const rect = menu.value?.getBoundingClientRect();
   if (rect) {
+    const scale = applicationScale();
+    // Pointer/DOM rects use viewport pixels; fixed offsets live inside body zoom.
     position.value = {
-      left: `${Math.max(8, Math.min(props.x, window.innerWidth - rect.width - 8))}px`,
-      top: `${Math.max(8, Math.min(props.y, window.innerHeight - rect.height - 8))}px`,
+      left: `${Math.max(8, Math.min(props.x / scale, (window.innerWidth - rect.width) / scale - 8))}px`,
+      top: `${Math.max(8, Math.min(props.y / scale, (window.innerHeight - rect.height) / scale - 8))}px`,
     };
   }
   menu.value

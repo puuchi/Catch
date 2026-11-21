@@ -23,6 +23,7 @@ import {
 import { day, visibleTodos } from '../display';
 import type { ResourceKind, Todo } from '../models';
 import { useScroll } from '../scroll';
+import { validateSchedule } from '../recurrence-validation';
 const validation = ref('');
 const addingResources = ref(false);
 async function addResources(kind: ResourceKind) {
@@ -92,6 +93,14 @@ async function create() {
   if (!ui.composer.text.trim()) {
     validation.value = '先记下一件想做的事';
     return;
+  }
+  if (ui.composerSchedule) {
+    try {
+      validateSchedule(ui.composerSchedule);
+    } catch {
+      repeat();
+      return;
+    }
   }
   try {
     const fields = { ...ui.composer, deadline: ui.composer.deadline || null };
@@ -351,15 +360,15 @@ onBeforeUnmount(() => clearTimeout(clickTimer));
         </div>
         <div v-if="ui.composerResources?.length" class="composer-resource-list">
           <div v-for="resource in ui.composerResources" :key="resource.id" class="resource-row">
-            <span class="composer-resource-name" v-tooltip="resource.target"
+            <span class="composer-resource-name" v-tooltip="`${resource.title}\n${resource.target}`"
               ><Icon :name="resource.kind === 'web' ? 'link' : resource.kind" />{{
                 resource.title
               }}</span
             ><button
               type="button"
               class="icon-button"
-              v-tooltip="'移除'"
-              :aria-label="`移除${resource.title}`"
+              v-tooltip="'解除关联，不删除原资料'"
+              :aria-label="`解除关联：${resource.title}`"
               :disabled="!!busy"
               @click="
                 ui.composerResources = ui.composerResources.filter((row) => row.id !== resource.id)

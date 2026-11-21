@@ -38,6 +38,11 @@ fn path_target(value: &str) -> bool {
 }
 impl Resource {
     pub fn new(id: &str, kind: Kind, target: &str, title: Option<&str>) -> Result<Self> {
+        // Validate user input before deriving a label; persisted legacy records
+        // retain the older validate() contract below.
+        if kind == Kind::Web {
+            validate_web_input(target)?;
+        }
         let target = target.trim();
         let title = match title.map(str::trim).filter(|title| !title.is_empty()) {
             Some(title) => title.to_string(),
@@ -97,10 +102,7 @@ impl Resource {
         Ok(())
     }
     pub fn relocated(&self, target: &str) -> Result<Self> {
-        let mut next = self.clone();
-        next.target = target.trim().into();
-        next.validate()?;
-        Ok(next)
+        Self::new(&self.id, self.kind, target, Some(&self.title))
     }
     pub(crate) fn identity(&self) -> String {
         if self.kind == Kind::Web {
@@ -114,6 +116,33 @@ impl Resource {
                 .to_lowercase()
         }
     }
+}
+fn validate_web_input(input: &str) -> Result<()> {
+    let target = input.trim();
+    if target.is_empty() {
+        return Err("先填写网页地址".into());
+    }
+    let invalid = || "网页地址格式不正确，例如 https://example.com".to_string();
+    if text_length(target) > 32767
+        || input.chars().any(char::is_control)
+        || target.chars().any(char::is_whitespace)
+        || target.contains('\\')
+    {
+        return Err(invalid());
+    }
+    let (scheme, remainder) = target.split_once("://").ok_or_else(invalid)?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return Err(invalid());
+    }
+    let authority = remainder.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(invalid());
+    }
+    let url = Url::parse(target).map_err(|_| invalid())?;
+    if !url.has_host() || !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid());
+    }
+    Ok(())
 }
 pub fn validate_list(resources: &[Resource]) -> Result<()> {
     if resources.len() > 32 {
@@ -131,6 +160,27 @@ pub fn validate_list(resources: &[Resource]) -> Result<()> {
         }
     }
     Ok(())
+}
+/// Changed command inputs use the current rules; byte-identical existing
+/// references remain usable when editing unrelated fields of legacy records.
+pub fn normalize_input_list(resources: &[Resource], current: &[Resource]) -> Result<Vec<Resource>> {
+    let next = resources
+        .iter()
+        .map(|resource| {
+            if current.contains(resource) {
+                Ok(resource.clone())
+            } else {
+                Resource::new(
+                    &resource.id,
+                    resource.kind,
+                    &resource.target,
+                    Some(&resource.title),
+                )
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    validate_list(&next)?;
+    Ok(next)
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -199,10 +249,13 @@ impl Command {
                     .iter()
                     .position(|resource| resource.id == *resource_id)
                     .ok_or("资料关联已不存在")?;
-                next[index] = next[index].relocated(target)?;
-                if let Some(title) = title {
-                    next[index].title = title.trim().into();
-                }
+                let current = &next[index];
+                next[index] = Resource::new(
+                    &current.id,
+                    current.kind,
+                    target,
+                    Some(title.as_deref().unwrap_or(&current.title)),
+                )?;
             }
         }
         validate_list(&next)?;
