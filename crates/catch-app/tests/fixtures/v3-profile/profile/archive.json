@@ -1,0 +1,19 @@
+[
+  {
+    "id": "todo-archive",
+    "text": "Synthetic archived todo",
+    "done": true,
+    "notes": "Synthetic compatibility fixture; no personal data",
+    "urgent": false,
+    "deadline": "2026-11-22",
+    "completedAt": "2026-11-20",
+    "resources": [
+      {
+        "id": "archived-link",
+        "kind": "web",
+        "title": "Archived reference",
+        "target": "https://example.com/archive"
+      }
+    ]
+  }
+]

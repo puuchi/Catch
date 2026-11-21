@@ -516,6 +516,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tempfile",
  "uuid",
  "windows",
  "windows-core",

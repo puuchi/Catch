@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "revision": 2,
+  "templates": [
+    {
+      "id": "template-fixed",
+      "fields": {
+        "text": "Synthetic repeating checklist",
+        "notes": "Synthetic compatibility fixture; no personal data",
+        "urgent": false,
+        "deadline": "2026-11-22"
+      },
+      "resources": [],
+      "schedule": {
+        "kind": "daily"
+      },
+      "startsOn": "2026-11-20",
+      "nextOn": "2026-11-21",
+      "lastEmitted": "2026-11-20",
+      "stopped": false
+    }
+  ]
+}

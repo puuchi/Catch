@@ -67,6 +67,12 @@ impl Session {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    pub fn reload_after_restore(&mut self) -> Result<(), String> {
+        let mut replacement = Self::open(self.disk.clone())?;
+        replacement.generation = self.generation.checked_add(1).ok_or("窗口版本超出范围")?;
+        *self = replacement;
+        Ok(())
+    }
     pub fn saved(&self) -> &UiState {
         &self.saved
     }

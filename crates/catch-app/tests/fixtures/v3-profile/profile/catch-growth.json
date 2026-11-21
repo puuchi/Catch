@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "revision": 3,
+  "goalMinutes": 30,
+  "preferredPlant": "tulip",
+  "days": {
+    "2026-11-20": {
+      "plant": "tulip",
+      "chosenAt": "2026-11-20T00:00:00.000Z",
+      "celebratedAt": "2026-11-20T01:05:00.000Z",
+      "goalOnCelebration": 30
+    }
+  }
+}

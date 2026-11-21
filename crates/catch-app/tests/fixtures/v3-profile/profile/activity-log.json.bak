@@ -1,0 +1,240 @@
+{
+  "version": 2,
+  "sessionVersion": 1,
+  "revision": 19,
+  "checkpointAt": "2026-11-20T01:04:00.000Z",
+  "activities": [
+    {
+      "id": "matter-a",
+      "name": "Synthetic linked design review",
+      "color": "#2679e8",
+      "startTime": "2026-11-20T00:01:00.000Z",
+      "endTime": "2026-11-20T00:42:00.000Z",
+      "status": "completed",
+      "segments": [
+        {
+          "start": "2026-11-20T00:01:00.000Z",
+          "end": "2026-11-20T00:11:00.000Z"
+        },
+        {
+          "start": "2026-11-20T00:11:00.000Z",
+          "end": "2026-11-20T00:16:00.000Z"
+        },
+        {
+          "start": "2026-11-20T00:30:00.000Z",
+          "end": "2026-11-20T00:42:00.000Z"
+        }
+      ],
+      "sessions": [
+        {
+          "id": "matter-a:0",
+          "startTime": "2026-11-20T00:01:00.000Z",
+          "endTime": "2026-11-20T00:11:00.000Z",
+          "progress": "Reviewed synthetic requirements",
+          "segments": [
+            {
+              "start": "2026-11-20T00:01:00.000Z",
+              "end": "2026-11-20T00:11:00.000Z"
+            }
+          ]
+        },
+        {
+          "id": "matter-a:1",
+          "startTime": "2026-11-20T00:11:00.000Z",
+          "endTime": "2026-11-20T00:16:00.000Z",
+          "progress": "Updated synthetic login page",
+          "segments": [
+            {
+              "start": "2026-11-20T00:11:00.000Z",
+              "end": "2026-11-20T00:16:00.000Z"
+            }
+          ]
+        },
+        {
+          "id": "matter-a:2",
+          "startTime": "2026-11-20T00:30:00.000Z",
+          "endTime": "2026-11-20T00:42:00.000Z",
+          "progress": "Completed synthetic review",
+          "segments": [
+            {
+              "start": "2026-11-20T00:30:00.000Z",
+              "end": "2026-11-20T00:42:00.000Z"
+            }
+          ]
+        }
+      ],
+      "nextSessionIndex": 3,
+      "todoId": "todo-open",
+      "resources": [
+        {
+          "id": "res-file",
+          "kind": "file",
+          "title": "res-file",
+          "target": "C:\\CatchSynthetic\\brief.docx"
+        },
+        {
+          "id": "res-folder",
+          "kind": "folder",
+          "title": "res-folder",
+          "target": "C:\\CatchSynthetic\\Research"
+        },
+        {
+          "id": "res-web",
+          "kind": "web",
+          "title": "res-web",
+          "target": "https://example.com/design"
+        }
+      ],
+      "createdAt": "2026-11-20T00:01:00.000Z",
+      "updatedAt": "2026-11-20T00:42:00.000Z",
+      "pauseReason": null
+    },
+    {
+      "id": "matter-b",
+      "name": "Synthetic independent research",
+      "color": "#d58922",
+      "startTime": "2026-11-20T00:20:00.000Z",
+      "endTime": "2026-11-20T00:27:00.000Z",
+      "status": "completed",
+      "segments": [
+        {
+          "start": "2026-11-20T00:20:00.000Z",
+          "end": "2026-11-20T00:27:00.000Z"
+        }
+      ],
+      "sessions": [
+        {
+          "id": "matter-b:0",
+          "startTime": "2026-11-20T00:20:00.000Z",
+          "endTime": "2026-11-20T00:27:00.000Z",
+          "progress": "Compared two synthetic options",
+          "segments": [
+            {
+              "start": "2026-11-20T00:20:00.000Z",
+              "end": "2026-11-20T00:27:00.000Z"
+            }
+          ]
+        }
+      ],
+      "nextSessionIndex": 1,
+      "todoId": null,
+      "resources": [
+        {
+          "id": "matter-resource",
+          "kind": "web",
+          "title": "Matter-only reference",
+          "target": "https://example.com/research"
+        }
+      ],
+      "createdAt": "2026-11-20T00:20:00.000Z",
+      "updatedAt": "2026-11-20T00:27:00.000Z",
+      "pauseReason": null
+    },
+    {
+      "id": "matter-d",
+      "name": "Synthetic independent research",
+      "color": "#cd4258",
+      "startTime": "2026-11-19T15:50:00.000Z",
+      "endTime": "2026-11-19T16:10:00.000Z",
+      "status": "completed",
+      "segments": [
+        {
+          "start": "2026-11-19T15:50:00.000Z",
+          "end": "2026-11-19T16:10:00.000Z"
+        }
+      ],
+      "sessions": [
+        {
+          "id": "matter-d:0",
+          "startTime": "2026-11-19T15:50:00.000Z",
+          "endTime": "2026-11-19T16:10:00.000Z",
+          "progress": "Synthetic cross-midnight reference (+08:00)",
+          "segments": [
+            {
+              "start": "2026-11-19T15:50:00.000Z",
+              "end": "2026-11-19T16:10:00.000Z"
+            }
+          ]
+        }
+      ],
+      "nextSessionIndex": 1,
+      "todoId": null,
+      "createdAt": "2026-11-20T00:54:00.000Z",
+      "updatedAt": "2026-11-20T00:54:00.000Z",
+      "pauseReason": null
+    },
+    {
+      "id": "matter-running",
+      "name": "Synthetic checkpointed work",
+      "color": "#78523a",
+      "startTime": "2026-11-20T01:00:00.000Z",
+      "endTime": null,
+      "status": "running",
+      "segments": [
+        {
+          "start": "2026-11-20T01:00:00.000Z",
+          "end": null
+        }
+      ],
+      "sessions": [
+        {
+          "id": "matter-running:0",
+          "startTime": "2026-11-20T01:00:00.000Z",
+          "endTime": null,
+          "progress": "Synthetic saved progress before checkpoint",
+          "segments": [
+            {
+              "start": "2026-11-20T01:00:00.000Z",
+              "end": null
+            }
+          ]
+        }
+      ],
+      "nextSessionIndex": 1,
+      "todoId": null,
+      "createdAt": "2026-11-20T01:00:00.000Z",
+      "updatedAt": "2026-11-20T01:00:00.000Z",
+      "pauseReason": null
+    }
+  ],
+  "trash": [
+    {
+      "id": "trash-matter-fixed",
+      "kind": "matter",
+      "deletedAt": "2026-11-20T00:53:00.000Z",
+      "activity": {
+        "id": "matter-c",
+        "name": "Synthetic recycled matter",
+        "color": "#26965a",
+        "startTime": "2026-11-20T00:50:00.000Z",
+        "endTime": null,
+        "status": "paused",
+        "segments": [
+          {
+            "start": "2026-11-20T00:50:00.000Z",
+            "end": "2026-11-20T00:53:00.000Z"
+          }
+        ],
+        "sessions": [
+          {
+            "id": "matter-c:0",
+            "startTime": "2026-11-20T00:50:00.000Z",
+            "endTime": "2026-11-20T00:53:00.000Z",
+            "progress": "",
+            "segments": [
+              {
+                "start": "2026-11-20T00:50:00.000Z",
+                "end": "2026-11-20T00:53:00.000Z"
+              }
+            ]
+          }
+        ],
+        "nextSessionIndex": 1,
+        "todoId": null,
+        "createdAt": "2026-11-20T00:50:00.000Z",
+        "updatedAt": "2026-11-20T00:53:00.000Z",
+        "pauseReason": "trash"
+      }
+    }
+  ]
+}

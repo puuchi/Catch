@@ -203,6 +203,7 @@ async function hostFileKind(path: string) {
   return host.classify(generation.value, path);
 }
 function outside(event: PointerEvent) {
+  if (document.querySelector('dialog[open]')) return;
   if (ui.settingsOpen && !(event.target as HTMLElement).closest('.settings-panel,#btnAppearance'))
     ui.settingsOpen = false;
   if (ui.growthOpen && !(event.target as HTMLElement).closest('.growth-panel,.growth-strip'))

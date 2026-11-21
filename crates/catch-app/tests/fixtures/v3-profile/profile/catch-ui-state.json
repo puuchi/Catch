@@ -1,0 +1,23 @@
+{
+  "activityName": "Synthetic unsaved activity",
+  "backgroundOpen": true,
+  "composer": {
+    "deadline": null,
+    "notes": "Synthetic draft note",
+    "text": "Synthetic unsaved todo",
+    "urgent": false
+  },
+  "composerExpanded": true,
+  "foregroundId": "matter-running",
+  "page": "timeline",
+  "previousPage": "current",
+  "progressDrafts": {
+    "matter-running:0": "Synthetic unsaved working draft"
+  },
+  "scroll": {
+    "timeline:2026-11-20": 150
+  },
+  "selectedMatterId": "matter-a",
+  "timelineDate": "2026-11-20",
+  "version": 1
+}

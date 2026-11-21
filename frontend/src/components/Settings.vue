@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import PlantSprite from './PlantSprite.vue';
 import Icon from './Icon.vue';
+import BackupDialog from './BackupDialog.vue';
 import {
   busy,
   dispatch,
@@ -25,6 +26,7 @@ const plants: { id: Plant; name: string }[] = [
 ];
 const preview = computed(() => ui.growthPreview || growth.value?.plant || 'sprout');
 const error = ref('');
+const backupOpen = ref(false);
 const browsing = ref(false);
 const catalogPlant = ref<Plant>('sprout');
 function browsePlants() {
@@ -100,6 +102,9 @@ async function changeUiScale(event: Event) {
           <option v-for="scale in UI_SCALES" :key="scale" :value="scale">{{ scale }}%</option>
         </select>
       </label>
+      <button type="button" class="settings-row backup-entry" @click="backupOpen = true">
+        <span>数据与备份</span><Icon name="chevron" />
+      </button>
     </div>
     <template v-if="mode === 'growth'">
       <div class="settings-row growth-panel-heading">
@@ -233,4 +238,19 @@ async function changeUiScale(event: Event) {
     </template>
     <p v-if="error" role="alert" class="editor-error">{{ error }}</p>
   </section>
+  <BackupDialog v-if="backupOpen" @close="backupOpen = false" />
 </template>
+<style scoped>
+.backup-entry {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.backup-entry .ui-icon {
+  width: 13px;
+  height: 13px;
+  transform: rotate(-90deg);
+}
+</style>

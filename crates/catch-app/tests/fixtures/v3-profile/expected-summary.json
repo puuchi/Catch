@@ -1,0 +1,79 @@
+{
+  "fixedNow": "2026-11-20T01:05:00.000Z",
+  "matters": 4,
+  "mattersSummary": [
+    {
+      "effectiveMsAtCheckpoint": 1620000,
+      "id": "matter-a",
+      "progress": [
+        "Reviewed synthetic requirements",
+        "Updated synthetic login page",
+        "Completed synthetic review"
+      ],
+      "resources": [
+        {
+          "id": "res-file",
+          "kind": "file",
+          "target": "C:\\CatchSynthetic\\brief.docx",
+          "title": "res-file"
+        },
+        {
+          "id": "res-folder",
+          "kind": "folder",
+          "target": "C:\\CatchSynthetic\\Research",
+          "title": "res-folder"
+        },
+        {
+          "id": "res-web",
+          "kind": "web",
+          "target": "https://example.com/design",
+          "title": "res-web"
+        }
+      ],
+      "sessionCount": 3,
+      "status": "completed"
+    },
+    {
+      "effectiveMsAtCheckpoint": 420000,
+      "id": "matter-b",
+      "progress": [
+        "Compared two synthetic options"
+      ],
+      "resources": [
+        {
+          "id": "matter-resource",
+          "kind": "web",
+          "target": "https://example.com/research",
+          "title": "Matter-only reference"
+        }
+      ],
+      "sessionCount": 1,
+      "status": "completed"
+    },
+    {
+      "effectiveMsAtCheckpoint": 1200000,
+      "id": "matter-d",
+      "progress": [
+        "Synthetic cross-midnight reference (+08:00)"
+      ],
+      "resources": [],
+      "sessionCount": 1,
+      "status": "completed"
+    },
+    {
+      "effectiveMsAtCheckpoint": 300000,
+      "id": "matter-running",
+      "progress": [
+        "Synthetic saved progress before checkpoint"
+      ],
+      "resources": [],
+      "sessionCount": 1,
+      "status": "running"
+    }
+  ],
+  "sourceCommit": "333966509bc6edb8a8f17df53a728aa271240395",
+  "sourceTag": "v3.0.0",
+  "todoArchive": 1,
+  "todoLive": 4,
+  "trackingTrash": 1
+}

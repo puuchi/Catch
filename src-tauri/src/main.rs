@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod accessibility;
 mod clock;
+mod data_safety;
 mod native;
 mod preferences;
 use catch_app::{
@@ -104,6 +105,8 @@ impl MainMinimum {
 }
 type Runtime = Mutex<Desktop>;
 struct Desktop {
+    directory: PathBuf,
+    maintenance: bool,
     service: Service,
     view: Session,
     disk: Arc<dyn Disk>,
@@ -171,6 +174,9 @@ impl Preferences {
     }
 }
 fn ensure(window: &WebviewWindow, desktop: &Desktop, generation: u64) -> Result<(), String> {
+    if desktop.maintenance {
+        return Err("数据恢复尚未完成，请退出后重启，原件及完整备份已保留".into());
+    }
     if window.label() != "main"
         || window.hwnd().map_err(|error| error.to_string())?.0 as isize != desktop.hwnd
     {
@@ -426,6 +432,9 @@ fn report_layout(
 }
 pub(crate) fn remember_native_position(app: &AppHandle, position: tauri::PhysicalPosition<i32>) {
     if let Ok(mut desktop) = app.state::<Runtime>().lock() {
+        if desktop.maintenance {
+            return;
+        }
         desktop.preferences.bubble_position = Some(position);
         if let Ok(bytes) = serde_json::to_vec(&desktop.preferences) {
             if let Err(error) = desktop.disk.write_atomic("catch-preferences.json", &bytes) {
@@ -579,6 +588,9 @@ pub(crate) fn interrupt(app: &AppHandle, reason: &str) {
         .lock()
         .map_err(|_| "状态锁失败".to_string())
         .and_then(|mut desktop| {
+            if desktop.maintenance {
+                return Err("恢复尚未完成，已停止写入".into());
+            }
             desktop
                 .service
                 .interrupt(clock::now(), reason)
@@ -615,6 +627,17 @@ pub(crate) fn presentation(
     )
 }
 pub(crate) fn request_exit(app: &AppHandle, confirm: bool) -> Result<(), String> {
+    if app
+        .state::<Runtime>()
+        .lock()
+        .map_err(|_| "状态锁失败")?
+        .maintenance
+    {
+        EXITING.store(true, Ordering::SeqCst);
+        native::destroy(app);
+        app.exit(0);
+        return Ok(());
+    }
     if confirm && app.get_webview_window("main").is_some() {
         let _ = app.emit_to("main", "catch:request-quit", ());
         return Ok(());
@@ -633,6 +656,13 @@ pub(crate) fn request_exit(app: &AppHandle, confirm: bool) -> Result<(), String>
     }
     let state = app.state::<Runtime>();
     let mut desktop = state.lock().map_err(|_| "状态锁失败")?;
+    if desktop.maintenance {
+        drop(desktop);
+        EXITING.store(true, Ordering::SeqCst);
+        native::destroy(app);
+        app.exit(0);
+        return Ok(());
+    }
     desktop
         .service
         .interrupt(clock::now(), "quit")
@@ -718,11 +748,13 @@ pub(crate) fn expand(app: &AppHandle) {
                 if let Ok(mut desktop) = handle.state::<Runtime>().lock() {
                     desktop.hwnd = main.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
                 }
+                let main_hwnd = main.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
                 let closing = handle.clone();
                 main.on_window_event(move |event| {
                     if let tauri::WindowEvent::Moved(position) = event {
                         if let Ok(mut desktop) = closing.state::<Runtime>().lock() {
-                            if desktop.view.generation() == generation
+                            if desktop.hwnd == main_hwnd
+                                && !desktop.maintenance
                                 && desktop.view.phase() == Phase::Expanded
                             {
                                 desktop.preferences.main_position = Some(*position);
@@ -771,6 +803,9 @@ pub(crate) fn expand(app: &AppHandle) {
 }
 fn diagnostics(app: &AppHandle) {
     if let Ok(desktop) = app.state::<Runtime>().lock() {
+        if desktop.maintenance {
+            return;
+        }
         let windows:Vec<Value>=app.webview_windows().iter().map(|(label,window)|json!({"label":label,"visible":window.is_visible().ok(),"innerSize":window.inner_size().ok(),"scaleFactor":window.scale_factor().ok()})).collect();
         let data = json!({"pid":std::process::id(),"generation":desktop.view.generation(),"phase":desktop.view.phase(),"webviews":windows,"native":native::position(app),"layout":desktop.layout,"time":clock::now()});
         let _ = desktop.disk.write_atomic(
@@ -781,19 +816,19 @@ fn diagnostics(app: &AppHandle) {
 }
 fn main() {
     let app=tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app,_,_|expand(app)))
-        .invoke_handler(tauri::generate_handler![boot,execute,stash_ui,view_painted,collapse,save_preferences,report_layout,pick_resources,classify_resource,open_resource,quit])
+        .invoke_handler(tauri::generate_handler![boot,execute,stash_ui,view_painted,collapse,save_preferences,report_layout,pick_resources,classify_resource,open_resource,quit,data_safety::backup_status,data_safety::create_backup,data_safety::export_backup,data_safety::restore_backup,data_safety::open_data_directory])
         .setup(|app|{
             let directory=std::env::var_os("CATCH_DATA_DIR").map(PathBuf::from).unwrap_or(app.path().app_data_dir()?);std::fs::create_dir_all(&directory)?;let directory=std::fs::canonicalize(directory)?;
             if directory.file_name().is_some_and(|name|name.to_string_lossy().eq_ignore_ascii_case("float-todo")){return Err("请使用 Catch 的独立数据目录".into());}
             let lock=ProfileLock::acquire(&directory).map_err(std::io::Error::other)?;let disk:Arc<dyn Disk>=Arc::new(FileDisk::new(&directory).map_err(std::io::Error::other)?);
-            let now=clock::now();let day=clock::day(now);let id=uuid::Uuid::new_v4().to_string();let service=Service::open(disk.clone(),Context{now,local_day:&day,new_id:&id}).map_err(|error|std::io::Error::other(error.message))?;
+            let now=clock::now();let day=clock::day(now);let id=uuid::Uuid::new_v4().to_string();let isolated=std::env::var_os("CATCH_DATA_DIR").is_some();data_safety::startup(&directory,isolated,now,&day,&id).map_err(|error|std::io::Error::other(format!("{error}；数据目录：{}",directory.display())))?;let service=Service::open(disk.clone(),Context{now,local_day:&day,new_id:&id}).map_err(|error|std::io::Error::other(error.message))?;
             let view=Session::open(disk.clone()).map_err(std::io::Error::other)?;let preferences=preferences::load(disk.as_ref()).map_err(std::io::Error::other)?;
             let isolated=std::env::var_os("CATCH_DATA_DIR").is_some();
-            app.manage(Mutex::new(Desktop{service,view,disk,preferences,hwnd:0,day,_lock:lock,isolated,layout:Value::Null,minimum_size:None}));
+            app.manage(Mutex::new(Desktop{directory,maintenance:false,service,view,disk,preferences,hwnd:0,day,_lock:lock,isolated,layout:Value::Null,minimum_size:None}));
             native::install(app.handle()).map_err(std::io::Error::other)?;expand(app.handle());
             let handle=app.handle().clone();std::thread::spawn(move||{let mut ticks=0;while !EXITING.load(Ordering::SeqCst){std::thread::sleep(Duration::from_secs(1));if EXITING.load(Ordering::SeqCst){break;}ticks+=1;let now=clock::now();let day=clock::day(now);
                 let result=(||->Result<Value,String>{let state=handle.state::<Runtime>();let mut desktop=state.lock().map_err(|_|"状态锁失败")?;
-                    let mut publish=false;
+                    if desktop.maintenance{return Err("恢复尚未完成，已停止后台写入，请重启".into());}let mut publish=false;
                     if desktop.day!=day{publish|=desktop.service.refresh_recurrences(&day).map_err(|error|error.message)?;desktop.day=day.clone();}
                     // Running checkpoints advance the authoritative revision,
                     // so publish them. Paused/idle profiles need no checkpoint
@@ -805,7 +840,7 @@ fn main() {
                 match result{Ok(tick)=>{let _=handle.emit_to("main","catch:tick",tick);},Err(error)=>{emit_state(&handle);report(&handle,error);}}
                 native::redraw(&handle);
             }});Ok(())
-        }).build(tauri::generate_context!()).expect("Catch startup failed");
+        }).build(tauri::generate_context!()).unwrap_or_else(|error| {rfd::MessageDialog::new().set_title("Catch 数据未打开").set_description(format!("{error}\n已停止写入，请保留数据目录与备份。Git回退不能替代数据恢复。")).set_level(rfd::MessageLevel::Error).show();std::process::exit(1)});
     app.run(|_app, event| {
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             if !EXITING.load(Ordering::SeqCst) {

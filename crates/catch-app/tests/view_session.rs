@@ -8,6 +8,32 @@ struct Failing {
     inner: FileDisk,
     fail: AtomicBool,
 }
+#[test]
+fn restored_profile_invalidates_old_window_callbacks_and_reloads_saved_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = Arc::new(FileDisk::new(dir.path()).unwrap());
+    let mut session = Session::open(disk.clone()).unwrap();
+    let old = session.begin_open().unwrap().unwrap();
+    session.painted(old);
+    let mut restored = UiState::default();
+    restored
+        .body
+        .insert("activityName".into(), "restored synthetic draft".into());
+    disk.write_atomic(
+        "catch-ui-state.json",
+        &serde_json::to_vec(&restored).unwrap(),
+    )
+    .unwrap();
+    session.reload_after_restore().unwrap();
+    assert!(session.ensure(old).is_err());
+    let new = session.begin_open().unwrap().unwrap();
+    assert!(new > old);
+    assert_eq!(
+        session.saved().body["activityName"],
+        "restored synthetic draft"
+    );
+    assert!(session.stash(old, UiState::default()).is_err());
+}
 impl Disk for Failing {
     fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
         self.inner.read(key)

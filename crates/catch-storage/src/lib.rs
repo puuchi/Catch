@@ -1,6 +1,7 @@
 //! JSON persistence and recovery. No Tauri or renderer dependency.
 //! The desktop composition root must retain ProfileLock for the whole lifetime
 //! of all stores using the same directory.
+pub mod backup;
 mod disk;
 pub mod finish;
 mod growth;

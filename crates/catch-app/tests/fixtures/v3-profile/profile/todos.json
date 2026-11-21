@@ -1,0 +1,63 @@
+[
+  {
+    "id": "template-fixed@2026-11-20",
+    "text": "Synthetic repeating checklist",
+    "done": false,
+    "notes": "Synthetic compatibility fixture; no personal data",
+    "urgent": false,
+    "deadline": "2026-11-20",
+    "completedAt": null,
+    "recurrence": {
+      "templateId": "template-fixed",
+      "scheduledOn": "2026-11-20"
+    }
+  },
+  {
+    "id": "todo-trash",
+    "text": "Synthetic recycled todo",
+    "done": false,
+    "notes": "Synthetic compatibility fixture; no personal data",
+    "urgent": false,
+    "deadline": "2026-11-22",
+    "completedAt": null,
+    "deletedAt": "2026-11-20T00:00:00.000Z"
+  },
+  {
+    "id": "todo-open",
+    "text": "Synthetic linked design review",
+    "done": true,
+    "notes": "Synthetic compatibility fixture; no personal data",
+    "urgent": false,
+    "deadline": "2026-11-22",
+    "completedAt": "2026-11-20",
+    "resources": [
+      {
+        "id": "res-file",
+        "kind": "file",
+        "title": "res-file",
+        "target": "C:\\CatchSynthetic\\brief.docx"
+      },
+      {
+        "id": "res-folder",
+        "kind": "folder",
+        "title": "res-folder",
+        "target": "C:\\CatchSynthetic\\Research"
+      },
+      {
+        "id": "res-web",
+        "kind": "web",
+        "title": "res-web",
+        "target": "https://example.com/design"
+      }
+    ]
+  },
+  {
+    "id": "todo-completed",
+    "text": "Synthetic completed live todo",
+    "done": true,
+    "notes": "Synthetic compatibility fixture; no personal data",
+    "urgent": false,
+    "deadline": "2026-11-22",
+    "completedAt": "2026-11-20"
+  }
+]

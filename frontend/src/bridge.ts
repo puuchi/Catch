@@ -11,6 +11,16 @@ import type {
   ResourceKind,
   UiState,
 } from './models';
+export interface BackupSummary {
+  id: string;
+  createdAt: string;
+  reason: string;
+}
+export interface BackupStatus {
+  directory: string;
+  isolated: boolean;
+  latest: BackupSummary | null;
+}
 export const host = {
   layout: (generation: number, layout: Record<string, unknown>) =>
     invoke('report_layout', { generation, layout }),
@@ -43,6 +53,11 @@ export const host = {
     invoke('open_resource', { generation, owner, id }),
   classify: (generation: number, path: string) =>
     invoke<'file' | 'folder'>('classify_resource', { generation, path }),
+  backupStatus: (generation: number) => invoke<BackupStatus>('backup_status', { generation }),
+  backup: (generation: number) => invoke<BackupSummary>('create_backup', { generation }),
+  exportBackup: (generation: number) => invoke<string | null>('export_backup', { generation }),
+  restoreBackup: (generation: number) => invoke<boolean>('restore_backup', { generation }),
+  openDataDirectory: (generation: number) => invoke<void>('open_data_directory', { generation }),
   quit: (generation: number) => invoke('quit', { generation }),
   minimize: () => getCurrentWindow().minimize(),
   drag: () => getCurrentWindow().startDragging(),

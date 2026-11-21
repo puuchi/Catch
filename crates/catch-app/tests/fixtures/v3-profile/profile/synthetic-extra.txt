@@ -1,0 +1,1 @@
+Unknown ordinary fixture file; preserve exact bytes.

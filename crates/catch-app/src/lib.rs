@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, sync::Arc};
 mod effort;
 mod finish;
+pub mod profile;
 mod replay;
 pub mod view_session;
 
