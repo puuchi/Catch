@@ -70,3 +70,7 @@ checkpoint/batch-04交付第二代opt-in兼容helper，原生产品仍保持第�
 ## R20 全部事项检查点
 
 checkpoint/batch-05：已实现跨日期全部事项、状态筛选/名称搜索、详情和原ID继续。独立候选45项前端测试、类型/前端/原生release构建通过；浏览器360×560/150%跨日期找回与同ID重开已观察。原生该入口、真实DPI与用户验收待进行。业务generation1，UI仅增加可选现场字段；详见BATCH_06_VALIDATION.md。
+
+## checkpoint/batch-06 — R13 基础统计
+
+已实现，独立暂存候选48项前端测试、类型/生产构建通过；浏览器7/30天计算、窄窗150%滚动与定位实际观察通过。原生该入口、真实多DPI和用户验收待进行。数据generation1，UI仅可选统计现场字段；详见BATCH_07_VALIDATION.md。

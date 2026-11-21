@@ -196,6 +196,7 @@ export interface UiState {
   archiveTo?: string;
   trashFrom?: string;
   trashTo?: string;
+  statistics?: { open: boolean; from: string; to: string };
   allMattersOpen?: boolean;
   allMattersFilter?: 'all' | 'unfinished' | 'completed';
   allMattersQuery?: string;

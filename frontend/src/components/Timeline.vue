@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import Icon from './Icon.vue';
 import DateField from './DateField.vue';
 import Resources from './Resources.vue';
 import ActionMenu from './ActionMenu.vue';
 import EffortEntry from './EffortEntry.vue';
 import TimelineGap from './TimelineGap.vue';
+import Statistics from './Statistics.vue';
 import { busy, dispatch, editMatter, editor, inform, now, state, ui } from '../store';
 import { bounds, day, duration, human, inputTime, statusShort } from '../display';
 import type { Entry } from '../display';
@@ -19,6 +20,7 @@ import {
 } from '../timeline';
 import { openSessionEditor } from '../session-editor';
 import { useScroll } from '../scroll';
+import { escapeRouter } from '../keyboard';
 const timelineScroll = ref<HTMLElement>();
 const detailsScroll = ref<HTMLElement>();
 // Focus is a presentation change within the same day, not a new scroll context.
@@ -38,6 +40,33 @@ const originDate = computed(() => {
   );
 });
 const legend = ref(false);
+const statistics = computed({
+  get: () => !!ui.statistics?.open,
+  set: (value) => {
+    if (ui.statistics) ui.statistics.open = value;
+    else {
+      const start = new Date(`${day(now.value)}T12:00:00`);
+      start.setDate(start.getDate() - 6);
+      ui.statistics = { open: value, from: day(+start), to: day(now.value) };
+    }
+  },
+});
+watch(
+  () => ui.selectedMatterId,
+  (id) => {
+    if (id) statistics.value = false;
+  },
+  { immediate: true },
+);
+onBeforeUnmount(
+  escapeRouter.register({
+    active: () => statistics.value,
+    close: () => {
+      statistics.value = false;
+    },
+    priority: 20,
+  }),
+);
 const menu = ref<{
   entry: Entry;
   date: string;
@@ -132,7 +161,13 @@ async function remove(type: string, payload: Record<string, unknown>) {
 watch(
   () => [ui.selectedMatterId, ui.selectedSessionId, originDate.value],
   async () => {
-    if (!details.value || !ui.selectedSessionId || !originDate.value) return;
+    if (
+      !details.value ||
+      !ui.selectedSessionId ||
+      !originDate.value ||
+      (ui.scroll[`matter:${details.value.id}`] || 0) > 0
+    )
+      return;
     await nextTick();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const key = sessionKey(ui.selectedSessionId, originDate.value);
@@ -148,7 +183,8 @@ watch(activities, () => {
 </script>
 <template>
   <section class="module-page timeline-page" aria-label="时间轴">
-    <template v-if="details">
+    <Statistics v-if="statistics" @close="statistics = false" />
+    <template v-else-if="details">
       <div class="details-fixed">
         <header class="details-heading">
           <button
@@ -251,6 +287,14 @@ watch(activities, () => {
           <button class="date-nav today-button" @click="ui.timelineDate = day(now)">今天</button>
         </div>
         <Teleport defer to="#timeline-tools">
+          <button
+            class="icon-button"
+            v-tooltip="'投入统计'"
+            aria-label="投入统计"
+            @click="statistics = true"
+          >
+            <Icon name="timeline" />
+          </button>
           <button
             class="icon-button"
             v-tooltip="'颜色说明'"
