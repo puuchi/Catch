@@ -7,7 +7,10 @@ import ActionMenu from './ActionMenu.vue';
 import EffortEntry from './EffortEntry.vue';
 import TimelineGap from './TimelineGap.vue';
 import Statistics from './Statistics.vue';
-import { busy, dispatch, editMatter, editor, inform, now, state, ui } from '../store';
+import BatchToolbar from './BatchToolbar.vue';
+import { runBatch, toggleSelection } from '../batch';
+import { captureDeletion, offerUndo, removeWithUndo, type DeletedRef } from '../undo';
+import { busy, editMatter, editor, inform, now, state, ui } from '../store';
 import { bounds, day, duration, human, inputTime, statusShort } from '../display';
 import type { Entry } from '../display';
 import {
@@ -84,6 +87,110 @@ const rows = computed(() =>
 const summary = computed(() =>
   focused.value ? focusSummary(focused.value, ui.timelineDate, now.value) : null,
 );
+const selecting = ref(false);
+const selected = ref(new Set<string>());
+const anchor = ref<string | null>(null);
+const batchWorking = ref(false);
+const batchLocked = computed(() => batchWorking.value || !!busy.value);
+const selectionKey = (entry: Entry) => `${entry.matter.id}:${entry.session.id}`;
+const selectable = computed(() => {
+  const entries = details.value
+    ? groups.value.flatMap((group) => group.entries)
+    : rows.value.flatMap((row) => (row.kind === 'entry' ? [row.entry] : []));
+  return [...new Map(entries.map((entry) => [selectionKey(entry), entry])).values()];
+});
+function pruneSelection() {
+  const visible = new Set(selectable.value.map(selectionKey));
+  const removed = [...selected.value].filter((id) => !visible.has(id));
+  if (!removed.length) return;
+  selected.value = new Set([...selected.value].filter((id) => visible.has(id)));
+  if (anchor.value && !visible.has(anchor.value)) anchor.value = null;
+  inform(`${removed.length} 条已选投入已变化或不在当前范围，已移出选择，请核对。`, 0);
+}
+watch(
+  () => [
+    JSON.stringify([
+      ui.timelineDate,
+      ui.focusedMatterId,
+      ui.timelineFocusMode,
+      ui.selectedMatterId,
+      statistics.value,
+    ]),
+    selectable.value.map(selectionKey).join('\n'),
+  ],
+  (current, previous) => {
+    if (current[0] === previous[0] && !batchWorking.value) pruneSelection();
+  },
+  { flush: 'sync' },
+);
+function clearSelection(exit = false) {
+  selected.value = new Set();
+  anchor.value = null;
+  if (exit) selecting.value = false;
+}
+function select(entry: Entry, event: MouseEvent) {
+  if (batchLocked.value) return;
+  const next = toggleSelection(
+    selectable.value.map(selectionKey),
+    selected.value,
+    selectionKey(entry),
+    anchor.value,
+    event.shiftKey,
+  );
+  selected.value = next.selected;
+  anchor.value = next.anchor;
+  const checkbox = event.currentTarget as HTMLInputElement | null;
+  if (checkbox) checkbox.checked = selected.value.has(selectionKey(entry));
+}
+watch(
+  () => [
+    ui.timelineDate,
+    ui.focusedMatterId,
+    ui.timelineFocusMode,
+    ui.selectedMatterId,
+    statistics.value,
+  ],
+  () => clearSelection(true),
+);
+onBeforeUnmount(
+  escapeRouter.register({
+    active: () => selecting.value && !batchLocked.value,
+    close: () => clearSelection(true),
+    priority: 15,
+  }),
+);
+async function deleteSelected() {
+  if (batchLocked.value || !selected.value.size) return;
+  pruneSelection();
+  if (!selected.value.size) return;
+  const entries = selectable.value.filter((entry) => selected.value.has(selectionKey(entry)));
+  batchWorking.value = true;
+  const deleted: DeletedRef[] = [];
+  try {
+    const result = await runBatch(entries, async (entry) => {
+      deleted.push(
+        ...(await captureDeletion('tracking', 'delete-session', {
+          activityId: entry.matter.id,
+          sessionId: entry.session.id,
+        })),
+      );
+    });
+    offerUndo(deleted);
+    const visible = new Set(selectable.value.map(selectionKey));
+    selected.value = new Set(
+      result.failed.map(({ item }) => selectionKey(item)).filter((id) => visible.has(id)),
+    );
+    inform(
+      `已删除 ${result.succeeded.length} 次投入，${result.failed.length} 次失败` +
+        (result.failed.length
+          ? `：${result.failed.map(({ item, error }) => `${item.matter.name}：${error}`).join('；')}`
+          : ''),
+      result.failed.length ? 0 : 3000,
+    );
+  } finally {
+    batchWorking.value = false;
+  }
+}
 const menuItems = computed(() => {
   const target = menu.value;
   if (!target) return [];
@@ -111,7 +218,7 @@ function move(n: number) {
   ui.timelineDate = day(+date);
 }
 function record(activityId?: string, start?: number, end?: number) {
-  if (busy.value) return;
+  if (batchLocked.value) return;
   const stop = end ?? Math.min(now.value, bounds(ui.timelineDate)[1] - 1);
   const from = start ?? Math.max(bounds(ui.timelineDate)[0], stop - 30 * 60_000);
   ui.editor = editor({
@@ -123,6 +230,7 @@ function record(activityId?: string, start?: number, end?: number) {
 }
 function showMenu(event: MouseEvent, entry: Entry, date: string) {
   event.preventDefault();
+  if (batchLocked.value) return;
   const element = event.currentTarget as HTMLElement;
   const trigger = element.matches('button')
     ? element
@@ -150,17 +258,21 @@ async function menuAction(id: string) {
     await remove('delete-session', { activityId: entry.matter.id, sessionId: entry.session.id });
 }
 async function remove(type: string, payload: Record<string, unknown>) {
-  if (busy.value) return;
+  if (batchLocked.value) return;
   try {
-    await dispatch('tracking', type, payload);
+    await removeWithUndo('tracking', type, payload);
     if (type === 'remove') ui.selectedMatterId = null;
   } catch (error) {
     inform(error);
   }
 }
+let initialSelection = true;
 watch(
   () => [ui.selectedMatterId, ui.selectedSessionId, originDate.value],
   async () => {
+    const restoring = initialSelection;
+    initialSelection = false;
+    if (restoring && Object.hasOwn(ui.scroll, `matter:${ui.selectedMatterId}`)) return;
     if (
       !details.value ||
       !ui.selectedSessionId ||
@@ -230,6 +342,21 @@ watch(activities, () => {
           <span class="timeline-status">{{ statusShort(details.status) }}</span>
         </div>
       </div>
+      <BatchToolbar
+        :active="selecting"
+        :total="selectable.length"
+        :selected="selected.size"
+        scope="本事项全部日期"
+        :locked="batchLocked"
+        @start="selecting = true"
+        @cancel="clearSelection(true)"
+        @clear="clearSelection()"
+        @all="selected = new Set(selectable.map(selectionKey))"
+      >
+        <button :disabled="batchLocked || !selected.size" @click="deleteSelected">
+          删除所选投入
+        </button>
+      </BatchToolbar>
       <div ref="detailsScroll" class="matter-detail-body" @scroll="saveDetailsScroll">
         <div class="matter-stats">
           <div>
@@ -247,15 +374,28 @@ watch(activities, () => {
           :aria-label="group.date"
         >
           <h3>{{ group.date.replaceAll('-', '/') }}</h3>
-          <EffortEntry
+          <div
             v-for="entry in group.entries"
             :key="sessionKey(entry.session.id, group.date)"
-            :entry="entry"
-            :date="group.date"
-            detail
-            :origin="ui.selectedSessionId === entry.session.id && originDate === group.date"
-            @menu="showMenu($event, entry, group.date)"
-          />
+            class="batch-entry"
+            :class="{ selecting }"
+          >
+            <input
+              v-if="selecting"
+              type="checkbox"
+              :checked="selected.has(selectionKey(entry))"
+              :aria-label="`选择投入：${entry.matter.name} ${group.date}`"
+              :disabled="batchLocked"
+              @click="select(entry, $event)"
+            />
+            <EffortEntry
+              :entry="entry"
+              :date="group.date"
+              detail
+              :origin="ui.selectedSessionId === entry.session.id && originDate === group.date"
+              @menu="showMenu($event, entry, group.date)"
+            />
+          </div>
         </section>
       </div>
     </template>
@@ -315,6 +455,21 @@ watch(activities, () => {
           </button>
         </Teleport>
       </div>
+      <BatchToolbar
+        :active="selecting"
+        :total="selectable.length"
+        :selected="selected.size"
+        scope="当日当前筛选"
+        :locked="batchLocked"
+        @start="selecting = true"
+        @cancel="clearSelection(true)"
+        @clear="clearSelection()"
+        @all="selected = new Set(selectable.map(selectionKey))"
+      >
+        <button :disabled="batchLocked || !selected.size" @click="deleteSelected">
+          删除所选投入
+        </button>
+      </BatchToolbar>
       <section v-if="legend" class="heat-legend" aria-label="颜色说明">
         <p>颜色区分事项，深浅表示时长</p>
         <div class="heat-levels">
@@ -325,15 +480,24 @@ watch(activities, () => {
       </section>
       <div ref="timelineScroll" class="timeline-list" @scroll="saveTimelineScroll">
         <template v-for="row in rows" :key="row.key">
-          <EffortEntry
-            v-if="row.kind === 'entry'"
-            :entry="row.entry"
-            :date="ui.timelineDate"
-            :dimmed="!!focused && focused.id !== row.entry.matter.id"
-            :focused="focused?.id === row.entry.matter.id"
-            @focus="focus(row.entry, $event)"
-            @menu="showMenu($event, row.entry, ui.timelineDate)"
-          />
+          <div v-if="row.kind === 'entry'" class="batch-entry" :class="{ selecting }">
+            <input
+              v-if="selecting"
+              type="checkbox"
+              :checked="selected.has(selectionKey(row.entry))"
+              :aria-label="`选择投入：${row.entry.matter.name}`"
+              :disabled="batchLocked"
+              @click="select(row.entry, $event)"
+            />
+            <EffortEntry
+              :entry="row.entry"
+              :date="ui.timelineDate"
+              :dimmed="!!focused && focused.id !== row.entry.matter.id"
+              :focused="focused?.id === row.entry.matter.id"
+              @focus="focus(row.entry, $event)"
+              @menu="showMenu($event, row.entry, ui.timelineDate)"
+            />
+          </div>
           <TimelineGap
             v-else
             :row="row"
@@ -357,6 +521,15 @@ watch(activities, () => {
   </section>
 </template>
 <style scoped>
+.batch-entry.selecting {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+}
+.batch-entry > input {
+  margin: 12px 2px 0 0;
+  accent-color: var(--accent);
+}
 .timeline-page {
   overflow: hidden;
   position: relative;

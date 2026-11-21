@@ -25,6 +25,7 @@ import { day, visibleTodos } from '../display';
 import type { ResourceKind, Todo } from '../models';
 import { useScroll } from '../scroll';
 import { validateSchedule } from '../recurrence-validation';
+import { removeWithUndo } from '../undo';
 const validation = ref('');
 const addingResources = ref(false);
 async function addResources(kind: ResourceKind) {
@@ -136,7 +137,8 @@ async function create() {
 }
 async function action(type: string, payload: Record<string, unknown>) {
   try {
-    await dispatch('todos', type, payload);
+    if (type === 'trash') await removeWithUndo('todos', type, payload);
+    else await dispatch('todos', type, payload);
   } catch (error) {
     inform(error);
   }
@@ -425,7 +427,7 @@ onBeforeUnmount(() => {
           <li v-if="groupLabel(todo, index)" class="section-divider">
             {{ groupLabel(todo, index).replace('-', ' 年 ') + ' 月' }}
           </li>
-          <li>
+          <li data-resource-kind="todo" :data-resource-id="todo.id">
             <HistoryEntry
               kind="todo"
               :title="todo.text"

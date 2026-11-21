@@ -70,6 +70,12 @@ function createPreview(options) {
       complete:({id,done})=>{if(findTodo(id).done!==done)demo.toggleTodo(id)},
       trash:({id})=>{findTodo(id).deletedAt=new Date(demo.now()).toISOString()},
       restore:({id})=>{delete findTodo(id).deletedAt},
+      delete:({id})=>{
+        const index=demo.todos.findIndex(todo=>todo.id===id&&todo.deletedAt)
+        if(index<0)throw Error('待办已变化，请在回收站核对')
+        if(demo.todos[index].repeatId)throw Error('重复待办的永久删除请在桌面版使用，演示记录已保留')
+        demo.todos.splice(index,1)
+      },
       archive:()=>{
         archive.push(...demo.todos.filter(todo=>todo.done&&!todo.deletedAt&&!todo.repeatId))
         demo.todos=demo.todos.filter(todo=>!todo.done||todo.deletedAt||todo.repeatId)
@@ -91,6 +97,7 @@ function createPreview(options) {
       'edit-session':payload=>demo.tracking.editSession(payload),
       'update-matter':({id,...payload})=>demo.tracking.updateMatter(id,payload),
       remove:({id})=>demo.tracking.remove(id),
+      'delete-session':({activityId,sessionId})=>demo.tracking.deleteSession(activityId,sessionId),
       'restore-trash':({id})=>demo.tracking.restoreTrash(id),
       'delete-trash':({id})=>demo.tracking.deleteTrash(id),
     },

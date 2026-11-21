@@ -32,6 +32,7 @@ import RepeatDialog from './components/RepeatDialog.vue';
 import Settings from './components/Settings.vue';
 import PlantSprite from './components/PlantSprite.vue';
 import Modal from './components/Modal.vue';
+import UndoToast from './components/UndoToast.vue';
 import { human } from './display';
 import type { Owner, Page } from './models';
 import {
@@ -335,6 +336,7 @@ onBeforeUnmount(() => {
       ×
     </button>
   </div>
+  <UndoToast />
   <main v-if="ready" class="app-content">
     <Todos v-if="ui.page === 'todos'" /><Current v-else-if="ui.page === 'current'" /><Timeline
       v-else-if="ui.page === 'timeline'"
