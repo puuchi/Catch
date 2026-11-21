@@ -28,6 +28,10 @@ R01–R27 分别列出实现、自动测试、界面验证和用户验收状态�
 
 ### checkpoint/batch-04 — R19 第二代兼容前置
 
-提交由本地标签定位。只增加 opt-in helper；产品原生仍为 generation1。核心149通过/3默认忽略、Clippy通过；独立暂存候选原生20通过及release构建通过。发布版v3 exe正向控制及14个升级边界拒写实测通过，详见BATCH_05_VALIDATION。
+提交 `be390bf`。只增加 opt-in helper；产品原生仍为 generation1。核心149通过/3默认忽略、Clippy通过；独立暂存候选原生20通过及release构建通过。发布版v3 exe正向控制及14个升级边界拒写实测通过，详见BATCH_05_VALIDATION。
 
 格式读写与回退条件见该验证记录：本检查点产品读写generation1；helper可生成generation2，必须四屏障成套。后续R06/R21合批启用。第一代产品拒绝generation2；回退代码不恢复数据，必须退出程序、保护现状并恢复整套兼容备份。
+
+### checkpoint/batch-05 — R20 全部事项
+
+提交由本地标签定位。独立暂存候选45项前端测试、类型/构建、原生release通过；生产Vue浏览器跨日期找回/原ID重开已观察，原生此入口尚未实测。详见BATCH_06_VALIDATION。产品generation1，UI新增可选列表现场字段；退出可回退代码，数据恢复须完整兼容备份。

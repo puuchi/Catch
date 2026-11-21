@@ -196,6 +196,10 @@ export interface UiState {
   archiveTo?: string;
   trashFrom?: string;
   trashTo?: string;
+  allMattersOpen?: boolean;
+  allMattersFilter?: 'all' | 'unfinished' | 'completed';
+  allMattersQuery?: string;
+  allMattersSelectedId?: string | null;
 }
 export interface Preferences {
   transparency: number;

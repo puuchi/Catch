@@ -65,6 +65,60 @@ export const pausedMatters = (items: Matter[], foregroundId?: string) =>
   items
     .filter((i) => i.status === 'paused' && i.id !== foregroundId)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+export type MatterFilter = 'all' | 'unfinished' | 'completed';
+export interface MatterOverview {
+  matter: Matter;
+  latestAt: string;
+  progress: string;
+  duration: number;
+}
+export function allMatters(
+  items: Matter[],
+  now: number,
+  filter: MatterFilter = 'all',
+  query = '',
+): MatterOverview[] {
+  const name = query.trim().toLocaleLowerCase();
+  return items
+    .filter(
+      (matter) =>
+        (filter === 'all' ||
+          (filter === 'completed'
+            ? matter.status === 'completed'
+            : matter.status !== 'completed')) &&
+        (!name || matter.name.toLocaleLowerCase().includes(name)),
+    )
+    .map((matter) => {
+      const sessions = [...matter.sessions].sort(
+        (a, b) => Date.parse(b.startTime) - Date.parse(a.startTime) || b.id.localeCompare(a.id),
+      );
+      const dates = matter.segments.flatMap((segment) =>
+        segment.end ? [segment.start, segment.end] : [segment.start],
+      );
+      const latestAt =
+        dates.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ||
+        sessions[0]?.startTime ||
+        matter.startTime;
+      return {
+        matter,
+        latestAt,
+        progress: sessions.find((session) => session.progress.trim())?.progress || '',
+        duration: duration(matter, now),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Date.parse(b.latestAt) - Date.parse(a.latestAt) || a.matter.id.localeCompare(b.matter.id),
+    );
+}
+export function continueMatter(
+  matter: Matter,
+): { type: string; payload: Record<string, unknown> } | null {
+  if (matter.status === 'running') return null;
+  return matter.status === 'paused'
+    ? { type: 'resume', payload: { id: matter.id } }
+    : { type: 'update-matter', payload: { id: matter.id, name: matter.name, status: 'running' } };
+}
 export const visibleTodos = (rows: Todo[], today: string) =>
   rows
     .filter((t) => !t.deletedAt && (!t.done || t.completedAt === today))

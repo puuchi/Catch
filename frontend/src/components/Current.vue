@@ -5,9 +5,11 @@ import FitTimer from './FitTimer.vue';
 import Modal from './Modal.vue';
 import Resources from './Resources.vue';
 import ValidationHint from './ValidationHint.vue';
+import AllMatters from './AllMatters.vue';
 import { busy, dispatch, flushUi, inform, now, state, ui } from '../store';
 import {
   clock,
+  continueMatter,
   day,
   duration,
   foreground,
@@ -19,7 +21,20 @@ import {
 import type { FinishRequest, Matter, Session } from '../models';
 import { useScroll } from '../scroll';
 const scroll = ref<HTMLElement>();
+const allOpen = computed({
+  get: () => !!ui.allMattersOpen,
+  set: (value) => {
+    ui.allMattersOpen = value;
+  },
+});
 const saveScroll = useScroll(scroll, () => 'current');
+watch(allOpen, async (open) => {
+  if (open) saveScroll();
+  else {
+    await nextTick();
+    if (scroll.value) scroll.value.scrollTop = ui.scroll.current || 0;
+  }
+});
 const current = computed(() =>
   foreground(state.value?.tracking.activities || [], ui.foregroundId, ui.foregroundClosed),
 );
@@ -112,6 +127,16 @@ async function action(type: string, payload: Record<string, unknown> = {}) {
     await persistProgress();
     await dispatch('tracking', type, payload);
   });
+}
+async function activateMatter(id: string) {
+  const success = await run(async () => {
+    await persistProgress();
+    const target = state.value?.tracking.activities.find((matter) => matter.id === id);
+    if (!target) throw Error('事项已不存在，请刷新后重试');
+    const command = continueMatter(target);
+    if (command) await dispatch('tracking', command.type, command.payload);
+  });
+  if (success) allOpen.value = false;
 }
 function blurProgress(event: FocusEvent) {
   // These actions explicitly save/finish the draft themselves, so blur must not race them.
@@ -215,7 +240,20 @@ function today() {
 </script>
 <template>
   <section class="module-page activity-page" aria-label="正在做">
-    <div ref="scroll" class="current-content" @scroll="saveScroll">
+    <div v-if="!allOpen" class="all-matters-entry">
+      <button class="quiet-button" type="button" @click="allOpen = true">
+        <Icon name="list" />全部事项<span>{{ state?.tracking.activities.length || 0 }}</span>
+      </button>
+    </div>
+    <AllMatters
+      v-if="allOpen"
+      :matters="state?.tracking.activities || []"
+      :now="now"
+      :locked="locked"
+      @close="allOpen = false"
+      @continue="activateMatter"
+    />
+    <div v-show="!allOpen" ref="scroll" class="current-content" @scroll="!allOpen && saveScroll()">
       <div
         v-if="current"
         class="current-card"
@@ -365,7 +403,7 @@ function today() {
         </div>
       </section>
     </div>
-    <form class="start-activity-form" novalidate @submit.prevent="start">
+    <form v-show="!allOpen" class="start-activity-form" novalidate @submit.prevent="start">
       <div class="start-activity-heading">
         <label for="activityName">开始新活动</label
         ><button class="quiet-button" type="button" @click="today">今日时间轴 →</button>
@@ -398,3 +436,26 @@ function today() {
     </Modal>
   </section>
 </template>
+<style scoped>
+.all-matters-entry {
+  display: flex;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+}
+.all-matters-entry button {
+  gap: 5px;
+  font-size: 11px;
+  min-height: 27px;
+}
+.all-matters-entry .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.all-matters-entry span {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #e5ecdc;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+</style>
